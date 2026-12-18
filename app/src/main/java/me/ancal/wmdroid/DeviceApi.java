@@ -24,6 +24,16 @@ final class DeviceApi {
         }
         a.requestPermissions(names,code);
     }
+    static boolean needsPermissionSettings(Activity a,String[] names,int[] results){
+        if(Build.VERSION.SDK_INT<23||names.length!=results.length)return false;
+        for(int i=0;i<names.length;i++){
+            if(results[i]!=PackageManager.PERMISSION_DENIED||permission(a,names[i])==PackageManager.PERMISSION_GRANTED)continue;
+            // Approximate location is a valid choice, not a blocked permission request.
+            if(android.Manifest.permission.ACCESS_FINE_LOCATION.equals(names[i])&&permission(a,android.Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED)continue;
+            if(!a.shouldShowRequestPermissionRationale(names[i]))return true;
+        }
+        return false;
+    }
     static boolean canWrite(Context c){return Build.VERSION.SDK_INT>=23?Settings.System.canWrite(c):permission(c,android.Manifest.permission.WRITE_SETTINGS)==PackageManager.PERMISSION_GRANTED;}
     static final class Network {
         final boolean connected,wifi,cellular,ethernet,validated;

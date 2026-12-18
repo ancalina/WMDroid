@@ -16,7 +16,7 @@ final class ConnectionInfo {
     boolean bluetoothAllowed(){return Build.VERSION.SDK_INT<31||DeviceApi.permission(context,Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
     String ssid(){
         if(DeviceApi.permission(context,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return "";
-        try{String name=((WifiManager)context.getApplicationContext().getSystemService(Context.WIFI_SERVICE)).getConnectionInfo().getSSID();if(name==null||name.equals("<unknown ssid>"))return "";return name.startsWith("\"")&&name.endsWith("\"")?name.substring(1,name.length()-1):name;}catch(SecurityException unavailable){return "";}
+        try{WifiManager wifi=(WifiManager)context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);if(wifi==null)return "";android.net.wifi.WifiInfo info=wifi.getConnectionInfo();if(info==null)return "";String name=info.getSSID();if(name==null||name.equals("<unknown ssid>"))return "";return name.startsWith("\"")&&name.endsWith("\"")?name.substring(1,name.length()-1):name;}catch(SecurityException unavailable){return "";}
     }
     void start(){
         if(!bluetoothAllowed()||(!closed&&adapter!=null))return;closed=false;final int ticket=++generation;

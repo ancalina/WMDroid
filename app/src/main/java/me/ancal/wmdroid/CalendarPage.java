@@ -22,6 +22,7 @@ final class CalendarPage extends LinearLayout implements me.ancal.wmdroid.sdk.Wm
     public void onWmRestyle(Typeface regular,Typeface bold,int selection,int tabColor){
         this.regular=regular;this.bold=bold;
         refreshLunarCalendar();
+        if(pickerOverlay instanceof me.ancal.wmdroid.sdk.WmCommandMenu)me.ancal.wmdroid.sdk.WmControls.restyleTree(pickerOverlay,regular,bold,selection,tabColor);
         if(!UiLanguage.locale(getContext()).equals(renderedLocale)){
             if(mode==YEAR&&yearView!=null)refreshYearAppearance();else{if(timelineView!=null)restoreTimelineMinute=timelineView.getScrollMinute();reload();return;}
         }
@@ -171,8 +172,11 @@ final class CalendarPage extends LinearLayout implements me.ancal.wmdroid.sdk.Wm
             LocalDate reference=regionalWeekFirstDay(selected).plusDays(options.firstDayOfWeek==java.util.Calendar.SUNDAY?1:0);
             for(int offset=-2;offset<=2;offset++){LocalDate day=selected.plusWeeks(offset),anchor=reference.plusWeeks(offset);if(anchor.getYear()<1900||anchor.getYear()>2999||day.getYear()<1900||day.getYear()>2999)continue;if(offset==0)chosen=names.size();weekDates.add(day);names.add(String.valueOf(me.ancal.wmdroid.sdk.WmCalendarHeader.toolbarWeekNumber(day.getYear(),day.getMonthValue(),day.getDayOfMonth(),options.firstDayOfWeek))+("ko".equals(locale.getLanguage())?"주":""));}labels=names.toArray(new String[0]);
         }
-        final int generation=pickerGeneration+1;me.ancal.wmdroid.sdk.WmRadioMenu choices=new me.ancal.wmdroid.sdk.WmRadioMenu(getContext(),regular,labels,chosen,UiLanguage.t(getContext()," 선택됨"),LauncherTheme.selection(getContext(),false),index->{if(generation!=pickerGeneration)return;if(years&&index==nearby.length){yearEditor();return;}closePicker();if(years)chooseYear(nearby[index]);else go(months?selected.withMonth(index+1):weekDates.get(index));});
-        me.ancal.wmdroid.sdk.WmScrollView scroll=new me.ancal.wmdroid.sdk.WmScrollView(getContext(),choices);presentPicker(scroll,Math.max(160,choices.menuWidth()),Math.min(labels.length*44+4,300),header.commandBounds(command).left);
+        closePicker();final int generation=pickerGeneration;
+        me.ancal.wmdroid.sdk.WmCommandMenu menu=new me.ancal.wmdroid.sdk.WmCommandMenu(getContext(),header,command,regular,labels,chosen,UiLanguage.t(getContext()," 선택됨"),LauncherTheme.selection(getContext(),false),index->{if(generation!=pickerGeneration)return;if(years&&index==nearby.length){yearEditor();return;}closePicker();if(years)chooseYear(nearby[index]);else go(months?selected.withMonth(index+1):weekDates.get(index));},()->{if(generation==pickerGeneration){pickerOverlay=null;pickerContent=null;}});
+        FrameLayout host=content;
+        for(android.view.ViewParent parent=getParent();parent instanceof View;parent=parent.getParent())if(parent instanceof me.ancal.wmdroid.sdk.WmWindow){host=((me.ancal.wmdroid.sdk.WmWindow)parent).popupLayer();break;}
+        pickerOverlay=menu;pickerContent=menu;host.addView(menu,new FrameLayout.LayoutParams(-1,-1));
     }
     void datePicker(){final int generation=pickerGeneration+1;me.ancal.wmdroid.sdk.WmCalendarPicker picker=new me.ancal.wmdroid.sdk.WmCalendarPicker(getContext(),regular,bold,UiLanguage.locale(getContext()),selected.getYear(),selected.getMonthValue(),selected.getDayOfMonth(),LauncherTheme.selection(getContext(),false),(year,month,day)->{if(generation!=pickerGeneration)return;closePicker();go(LocalDate.of(year,month,day));});if(mode==AGENDA||mode==DAY)picker.setOnDateChangeListener((year,month,day)->{if(generation==pickerGeneration)header.setDatePreview(year,month,day);});picker.setFirstDayOfWeek(options.firstDayOfWeek);picker.setWeekNumbersVisible(mode==WEEK&&options.weekNumbers);android.graphics.Point size=picker.naturalSize();presentPicker(picker,size.x+4,size.y+4,0);}
     private void yearEditor(){
@@ -184,10 +188,30 @@ final class CalendarPage extends LinearLayout implements me.ancal.wmdroid.sdk.Wm
     }
     boolean backPicker(){if(me.ancal.wmdroid.sdk.WmControls.back(pickerContent))return true;return finishPicker();}
     private boolean finishPicker(){int[] date=pickerContent instanceof me.ancal.wmdroid.sdk.WmCalendarPicker?((me.ancal.wmdroid.sdk.WmCalendarPicker)pickerContent).date():null;boolean closed=closePicker();if(closed&&date!=null){LocalDate chosen=LocalDate.of(date[0],date[1],date[2]);if(!chosen.equals(selected))go(chosen);}return closed;}
-    boolean closePicker(){pickerGeneration++;header.clearDatePreview();if(pickerOverlay==null)return false;content.removeView(pickerOverlay);pickerOverlay=null;pickerContent=null;return true;}
+    boolean closePicker(){pickerGeneration++;header.clearDatePreview();View old=pickerOverlay;pickerOverlay=null;pickerContent=null;if(old==null)return false;if(old instanceof me.ancal.wmdroid.sdk.WmCommandMenu)((me.ancal.wmdroid.sdk.WmCommandMenu)old).dismiss();else if(old.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)old.getParent()).removeView(old);return true;}
     private void presentPicker(View body,int width,int height,int left){
-        closePicker();FrameLayout overlay=new FrameLayout(getContext()){@Override protected void onMeasure(int w,int h){super.onMeasure(w,h);if(body instanceof me.ancal.wmdroid.sdk.WmCalendarPicker&&getChildCount()>0){android.graphics.Point size=((me.ancal.wmdroid.sdk.WmCalendarPicker)body).naturalSize();View frame=getChildAt(0);FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)frame.getLayoutParams();lp.width=Math.min(getMeasuredWidth(),size.x+4);lp.height=Math.min(Math.max(0,getMeasuredHeight()-44),size.y+4);lp.leftMargin=Math.max(0,Math.min(getMeasuredWidth()-lp.width,left));frame.measure(MeasureSpec.makeMeasureSpec(lp.width,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(lp.height,MeasureSpec.EXACTLY));}}};overlay.setOnClickListener(v->{if(!me.ancal.wmdroid.sdk.WmControls.back(pickerContent))finishPicker();});FrameLayout frame=new FrameLayout(getContext());android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();border.setColor(Color.WHITE);border.setStroke(2,Color.BLACK);frame.setBackgroundDrawable(border);frame.setPadding(2,2,2,2);frame.setOnClickListener(v->{});frame.addView(body,new FrameLayout.LayoutParams(-1,-1));
-        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(Math.min(480,width),Math.min(Math.max(44,content.getHeight()-44),height));position.leftMargin=Math.max(0,Math.min(480-position.width,left));position.topMargin=44;overlay.addView(frame,position);pickerOverlay=overlay;pickerContent=body;content.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
+        closePicker();
+        FrameLayout overlay=new FrameLayout(getContext()){
+            @Override protected void onMeasure(int w,int h){
+                super.onMeasure(w,h);
+                if(getChildCount()==0||!(body instanceof me.ancal.wmdroid.sdk.WmCalendarPicker))return;
+                int desiredWidth,desiredHeight;
+                android.graphics.Point size=((me.ancal.wmdroid.sdk.WmCalendarPicker)body).naturalSize();
+                desiredWidth=size.x+4;desiredHeight=size.y+4;
+                View frame=getChildAt(0);FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)frame.getLayoutParams();
+                lp.width=Math.min(getMeasuredWidth(),desiredWidth);lp.height=Math.min(Math.max(0,getMeasuredHeight()-44),desiredHeight);
+                lp.leftMargin=Math.max(0,Math.min(getMeasuredWidth()-lp.width,left));
+                frame.measure(MeasureSpec.makeMeasureSpec(lp.width,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(lp.height,MeasureSpec.EXACTLY));
+            }
+        };
+        overlay.setOnClickListener(v->{if(!me.ancal.wmdroid.sdk.WmControls.back(pickerContent))finishPicker();});
+        FrameLayout frame=new FrameLayout(getContext());
+        android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();
+        border.setColor(Color.WHITE);border.setStroke(2,Color.BLACK);frame.setBackgroundDrawable(border);frame.setPadding(2,2,2,2);
+        frame.setOnClickListener(v->{});frame.addView(body,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(Math.min(480,width),Math.min(Math.max(44,content.getHeight()-44),height));
+        position.leftMargin=Math.max(0,Math.min(480-position.width,left));position.topMargin=44;overlay.addView(frame,position);
+        pickerOverlay=overlay;pickerContent=body;content.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
     }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();refreshLunarCalendar();}
     @Override protected void onDetachedFromWindow(){rememberTimeCursor();CalendarPreferences.saveCursorRows(getContext(),timeCursorRows);closePicker();super.onDetachedFromWindow();}

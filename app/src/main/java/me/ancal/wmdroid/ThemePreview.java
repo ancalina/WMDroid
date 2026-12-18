@@ -57,7 +57,7 @@ final class ThemePreview extends ViewGroup implements WmControls.RestyleListener
             body.addView(new View(c),new LinearLayout.LayoutParams(-1,0,1));
             int tabColor=LauncherTheme.color(c,0xffc9e7e9,rose);WmTabStrip tabs=new WmTabStrip(c,tabColor);
             TextView personal=tabs.addTab(ui("개인"),font,()->{});WmControls.tab(personal,true,tabColor);personal.setSelected(true);
-            tabs.addTab(ui("시스템"),font,()->{});tabs.addTab(ui("연결"),font,()->{});body.addView(tabs,new LinearLayout.LayoutParams(-1,WmMetrics.TAB));
+            tabs.addTab(ui("시스템"),font,()->{});tabs.addTab(ui("연결"),font,()->{});body.addView(tabs,new LinearLayout.LayoutParams(-1,LinearLayout.LayoutParams.WRAP_CONTENT));
             window.client.addView(body,new FrameLayout.LayoutParams(-1,-1));
             WmStartMenu menu=new WmStartMenu(c,Arrays.asList(menuEntry("programs","프로그램",R.drawable.wm_start_programs),menuEntry("settings","설정",R.drawable.wm_start_settings)),font,LauncherTheme.selection(c,rose),new StartMenuBackground(c,rose),entry->{});menu.setTextColor(rose?Color.BLACK:Color.WHITE);
             menu.setBackLabel(ui("뒤로"));menu.setMaxHeight(APPLET_HEIGHT-2*WmMetrics.BAR-WmMetrics.TAB);window.client.addView(menu,new FrameLayout.LayoutParams(menu.menuWidth(),-2));

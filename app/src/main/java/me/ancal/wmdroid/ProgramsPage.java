@@ -51,11 +51,14 @@ import java.util.concurrent.RejectedExecutionException;
 import me.ancal.wmdroid.sdk.WmControls;
 import me.ancal.wmdroid.sdk.WmFonts;
 import me.ancal.wmdroid.sdk.WmIconCaption;
+import me.ancal.wmdroid.sdk.WmMetrics;
 
 /** Programs shell. Package metadata and visible icons never load on the UI thread. */
 final class ProgramsPage extends LinearLayout implements WmControls.RestyleListener {
     interface Host { void launch(ResolveInfo info); void details(ResolveInfo info); default void builtin(String command) {} }
     private static final int ROW_HEIGHT=132;
+    private int columns=3;
+    private int scrollTarget=-1;
     private static AppCache appCache;
     private final AppCache cache;
     private Typeface font;
@@ -102,14 +105,34 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
         addView(search,new LayoutParams(-1,44));
         LinearLayout content=new LinearLayout(context){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
-                int height=MeasureSpec.getSize(heightSpec);
-                if(bar!=null&&MeasureSpec.getMode(heightSpec)!=MeasureSpec.UNSPECIFIED&&height>0)bar.setVisibility(range()>height?VISIBLE:GONE);
+                int height=MeasureSpec.getSize(heightSpec),width=MeasureSpec.getSize(widthSpec);
+                if(grid!=null&&bar!=null&&MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED){
+                    columns=Math.max(1,width/WmMetrics.ICON_CELL);
+                    boolean overflow=MeasureSpec.getMode(heightSpec)!=MeasureSpec.UNSPECIFIED&&height>0&&range()>height;
+                    if(overflow)columns=Math.max(1,(width-26)/WmMetrics.ICON_CELL);
+                    if(grid.getNumColumns()!=columns){scrollTarget=-1;grid.setNumColumns(columns);}
+                    if(!overflow)bar.stop();bar.setVisibility(overflow?VISIBLE:GONE);
+                }
                 super.onMeasure(widthSpec,heightSpec);
             }
         };addView(content,new LayoutParams(-1,0,1));
         FrameLayout listHost=new FrameLayout(context);content.addView(listHost,new LayoutParams(0,-1,1));
-        grid=new GridView(context);grid.setNumColumns(3);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setColumnWidth(148);
-        grid.setHorizontalSpacing(0);grid.setVerticalSpacing(0);grid.setPadding(0,0,0,0);grid.setOverScrollMode(OVER_SCROLL_NEVER);
+        grid=new GridView(context){
+            // Retro line scroll: a released drag stops at the nearest whole row, without a fling.
+            private float downY;private boolean dragged;
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                int action=event.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){downY=event.getY();dragged=false;}
+                else if(action==MotionEvent.ACTION_MOVE&&Math.abs(event.getY()-downY)>android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop())dragged=true;
+                if(action!=MotionEvent.ACTION_UP||!dragged||!me.ancal.wmdroid.sdk.WmRetro.lineScroll()||Build.VERSION.SDK_INT<19)return super.dispatchTouchEvent(event);
+                MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);
+                try{super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+                View first=getChildAt(0);
+                if(first!=null){int top=first.getTop()-getPaddingTop();if(top<0)scrollListBy(-top>first.getHeight()/2?first.getHeight()+top:top);}
+                return true;
+            }
+        };grid.setNumColumns(columns);grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setColumnWidth(WmMetrics.ICON_CELL);
+        grid.setFadingEdgeLength(0);grid.setHorizontalSpacing(0);grid.setVerticalSpacing(0);grid.setPadding(0,0,0,0);grid.setOverScrollMode(OVER_SCROLL_NEVER);
         grid.setVerticalScrollBarEnabled(false);grid.setHorizontalScrollBarEnabled(false);
         // GridView retains selection after a touch. Touch feedback belongs only to
         // ACTION_DOWN..UP/CANCEL; the focus selector remains available for a keyboard.
@@ -121,7 +144,11 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
             public int range(){return ProgramsPage.this.range();}
             public int offset(){return ProgramsPage.this.offset();}
             public int lineStep(){return ROW_HEIGHT;}
-            public void scrollTo(int offset){int target=Math.max(0,Math.min(Math.max(0,range()-extent()),offset));if(Build.VERSION.SDK_INT>=19)grid.scrollListBy(target-offset());else grid.smoothScrollToPositionFromTop((target/ROW_HEIGHT)*3,-target%ROW_HEIGHT,0);}
+            public void scrollTo(int offset){
+                int target=Math.max(0,Math.min(Math.max(0,range()-extent()),offset));
+                grid.smoothScrollBy(0,0);
+                scrollTarget=target;grid.setSelection((target/ROW_HEIGHT)*columns);
+            }
             public void scrollBy(int delta){scrollTo(Math.max(0,offset()+delta));}
             public void stopFling(){grid.smoothScrollBy(0,0);}
         });content.addView(bar,new LayoutParams(26,-1));bar.setVisibility(GONE);
@@ -129,7 +156,14 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
             public void onScrollStateChanged(AbsListView view,int state){}
             public void onScroll(AbsListView view,int first,int visible,int total){cancelOffscreenIconTasks();updateScrollBar();updateKeyboardSelection();}
         });
-        grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->updateScrollBar());
+        grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(scrollTarget>=0){
+                int target=Math.min(scrollTarget,Math.max(0,range()-extent()));scrollTarget=-1;
+                // Relative scrolling is capped to one viewport; first bring the target row into view.
+                if(Build.VERSION.SDK_INT>=19)grid.scrollListBy(target-offset());else grid.smoothScrollBy(target-offset(),0);
+            }
+            updateScrollBar();
+        });
         grid.setAdapter(adapter);
         grid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> parent,View view,int position,long id){updateKeyboardSelection();}
@@ -179,7 +213,7 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
     private void clearTouch(View child){child.setPressed(false);child.setSelected(false);grid.setPressed(false);}
     private void updateKeyboardSelection(){for(int i=0;i<grid.getChildCount();i++)grid.getChildAt(i).setActivated(grid.isFocused()&&!grid.isInTouchMode()&&grid.getFirstVisiblePosition()+i==grid.getSelectedItemPosition());}
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();attached=true;generation++;iconGeneration++;cache.setWorker(worker);cache.configure(getContext(),iconPixels,iconPolicy);cache.pages.add(this);prefs.registerOnSharedPreferenceChangeListener(iconPreferences);refreshIconMode();if(cache.ready){installApps(cache.apps,null);return;}if(!cache.apps.isEmpty())installApps(cache.apps,null);if(cache.warming==null)loadApps();}
-    @Override protected void onDetachedFromWindow(){attached=false;generation++;iconGeneration++;cache.pages.remove(this);prefs.unregisterOnSharedPreferenceChangeListener(iconPreferences);if(listTask!=null)listTask.cancel(true);listTask=null;cancelIconTasks();barTouch=false;bar.stop();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){attached=false;generation++;iconGeneration++;cache.pages.remove(this);prefs.unregisterOnSharedPreferenceChangeListener(iconPreferences);if(listTask!=null)listTask.cancel(true);listTask=null;cancelIconTasks();barTouch=false;scrollTarget=-1;bar.stop();super.onDetachedFromWindow();}
     private void cancelIconTasks(){for(Future<?> task:iconTasks.values())task.cancel(true);iconTasks.clear();}
     private void cancelOffscreenIconTasks(){
         if(grid.getChildCount()==0||iconTasks.isEmpty())return;
@@ -214,14 +248,14 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
     }
     private void installApps(List<App> result,String error){installApps(result,error,true);}
     private void installApps(List<App> result,String error,boolean resetScroll){
-        loaded=error==null;replaceApps(result);filter(resetScroll);if(error!=null)notice(error);
+        if(error==null)loaded=true;replaceApps(result);filter(resetScroll);if(error!=null)notice(error);
     }
     private void installLanguageApps(List<App> result){WmControls.bindHint(search,UiLanguage.language(getContext()),"프로그램 검색");replaceApps(result);filter(false,true);}
     /** Only external package metadata lives in AppCache; local clients need no PM query. */
     private void replaceApps(List<App> external){
         all.clear();all.addAll(external);Locale locale=UiLanguage.locale(getContext());
-        String[] commands={"calendar","contacts","notes","phone","messages","browser","media"};
-        int[] resources={R.drawable.wm_calendar,R.drawable.wm_contacts,R.drawable.wm_notes,R.drawable.wm_phone_hd,R.drawable.wm_mail,R.drawable.wm_browser,R.drawable.wm_media};
+        String[] commands={"calendar","contacts","notes","tasks","phone","messages","browser","media"};
+        int[] resources={R.drawable.wm_calendar,R.drawable.wm_contacts,R.drawable.wm_notes,R.drawable.wm_tasks,R.drawable.wm_phone_hd,R.drawable.wm_mail,R.drawable.wm_browser,R.drawable.wm_media};
         for(int i=0;i<commands.length;i++)all.add(new App(commands[i],MenuSettingsPage.label(getContext(),commands[i]),resources[i],locale));
         Collator collator=Collator.getInstance(locale);all.sort((a,b)->collator.compare(a.label,b.label));
     }
@@ -232,7 +266,7 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
         try{listTask=worker.submit(()->{
             List<App> result=new ArrayList<>();String failure=null;
             try{result=readApps(packages,locale);if(result==null)return;}
-            catch(RuntimeException unavailable){failure="프로그램 목록을 읽지 못했습니다.";}
+            catch(RuntimeException unavailable){result=new ArrayList<>(cache.apps);failure="프로그램 목록을 읽지 못했습니다.";}
             final List<App> apps=result;final String error=failure;ui.post(()->{if(!attached||ticket!=generation||revision!=cache.revision)return;listTask=null;if(error==null){cache.apps=locale.equals(cache.locale)?apps:orderApps(apps,cache.locale);cache.ready=true;}installApps(error==null?cache.apps:apps,error,resetScroll);if(surface!=null)surface.replay(true);});
         });}catch(RejectedExecutionException stopped){notice("프로그램 목록을 읽지 못했습니다.");if(surface!=null)surface.replay(true);}
     }
@@ -296,7 +330,7 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
         if(!changed)for(int i=0;i<shown.size();i++)if(!shown.get(i).key.equals(matches.get(i).key)||!shown.get(i).label.equals(matches.get(i).label)){changed=true;break;}
         shown.clear();shown.addAll(matches);
         if(loaded)notice(query.isEmpty()?"프로그램이 없습니다.":"일치하는 프로그램이 없습니다.");
-        if(!onlyChanged||changed){bar.stop();adapter.notifyDataSetChanged();if(resetScroll)grid.setSelection(0);updateScrollBar();}
+        if(!onlyChanged||changed){scrollTarget=-1;bar.stop();adapter.notifyDataSetChanged();if(resetScroll)grid.setSelection(0);updateScrollBar();}
     }
     private void requestIcon(App app,ImageView image){
         Bitmap cached=icons.get(app.key);image.setTag(app.key);image.setImageBitmap(cached);
@@ -344,8 +378,8 @@ final class ProgramsPage extends LinearLayout implements WmControls.RestyleListe
         App(String command,String label,int iconResource,Locale locale){this.info=null;this.command=command;this.iconResource=iconResource;this.label=label;searchLabel=label.toLowerCase(locale);key="builtin:"+command;}
     }
     private int extent(){return grid.getHeight();}
-    private int range(){return ((shown.size()+2)/3)*ROW_HEIGHT;}
-    private int offset(){View first=grid.getChildAt(0);return first==null?0:Math.max(0,(grid.getFirstVisiblePosition()/3)*ROW_HEIGHT-first.getTop());}
+    private int range(){return ((shown.size()+columns-1)/columns)*ROW_HEIGHT;}
+    private int offset(){View first=grid.getChildAt(0);return first==null?0:Math.max(0,(grid.getFirstVisiblePosition()/columns)*ROW_HEIGHT-first.getTop());}
     private void updateScrollBar(){if(bar!=null)bar.refresh();}
 
 }

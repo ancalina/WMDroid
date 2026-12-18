@@ -15,7 +15,7 @@ import me.ancal.wmdroid.sdk.WmStrings;
 
 /** In-launcher backlight control. Global writes occur only after explicit opt-in. */
 final class BrightnessPage extends LinearLayout implements WmControls.LanguageListener {
-    private final Activity activity;private final SharedPreferences prefs;private final TextView status;private final CheckBox automatic;private final ClassicSlider slider;
+    private final Activity activity;private final SharedPreferences prefs;private final TextView status;private final CheckBox automatic;private final me.ancal.wmdroid.sdk.WmTrackBar slider;
     BrightnessPage(Activity a,SharedPreferences prefs,Typeface font){
         super(a);this.activity=a;this.prefs=prefs;setOrientation(VERTICAL);setPadding(16,16,16,0);setBackgroundColor(ClassicUi.SURFACE);
         addView(caption(font,"화면 밝기"),new LayoutParams(-1,40));
@@ -23,7 +23,7 @@ final class BrightnessPage extends LinearLayout implements WmControls.LanguageLi
         int initial=prefs.getInt("backlight_percent",Math.round(Settings.System.getInt(a.getContentResolver(),Settings.System.SCREEN_BRIGHTNESS,128)*100f/255));
         automatic=new CheckBox(a);ClassicUi.check(automatic,font);WmControls.bindText(automatic,UiLanguage.language(a),"시스템 밝기 사용");automatic.setChecked(!prefs.getBoolean("backlight_override",false));
         addView(automatic,new LayoutParams(-1,ClassicUi.ROW_HEIGHT));
-        slider=new ClassicSlider(a,initial,value->{prefs.edit().putInt("backlight_percent",value).putBoolean("backlight_override",true).apply();apply(a,prefs);writeGlobal();refresh();});slider.setEnabled(!automatic.isChecked());addView(slider,new LayoutParams(-1,80));
+        slider=new me.ancal.wmdroid.sdk.WmTrackBar(a,0,100,5,initial,LauncherTheme.selection(a,false),"화면 밝기 %d%%",UiLanguage.language(a),value->{prefs.edit().putInt("backlight_percent",value).putBoolean("backlight_override",true).apply();apply(a,prefs);writeGlobal();refresh();});slider.setEnabled(!automatic.isChecked());addView(slider,new LayoutParams(-1,80));
         automatic.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("backlight_override",!checked).apply();slider.setEnabled(!checked);apply(a,prefs);writeGlobal();refresh();});
         TextView global=caption(font,"기기 전체에도 적용");ClassicUi.entry(global,false);global.setPadding(ClassicUi.INSET,0,ClassicUi.INSET,0);global.setOnClickListener(v->{
             if(DeviceApi.canWrite(a)){prefs.edit().putBoolean("backlight_global",!prefs.getBoolean("backlight_global",false)).apply();writeGlobal();refresh();}

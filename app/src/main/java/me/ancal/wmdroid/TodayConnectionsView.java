@@ -21,7 +21,7 @@ import android.view.View;
 final class TodayConnectionsView extends View {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final Typeface regular;private final int color;private final Drawable wireless;private final Drawable bluetooth;private final int lineHeight;
     private String phone="",wifi="",bt="";private final ConnectionInfo info;
-    TodayConnectionsView(Context c,Typeface regular,boolean rose){super(c);this.regular=regular;this.color=rose?0xff000000:0xffffffff;p.setTypeface(regular);p.setTextSize(24);lineHeight=me.ancal.wmdroid.sdk.WmMetrics.LINE;wireless=LauncherArtwork.load(c,R.drawable.wm_wireless_hd);bluetooth=me.ancal.wmdroid.sdk.WmIcons.load("bluetooth");info=new ConnectionInfo(c,this::refresh);refresh();}
+    TodayConnectionsView(Context c,Typeface regular,boolean rose){super(c);this.regular=regular;this.color=rose?0xff000000:0xffffffff;p.setTypeface(regular);p.setTextSize(24);lineHeight=me.ancal.wmdroid.sdk.WmMetrics.LINE;wireless=LauncherArtwork.load(c,R.drawable.wm_wireless_hd);bluetooth=me.ancal.wmdroid.sdk.WmIcons.load("bluetooth");bluetooth.setColorFilter(new android.graphics.PorterDuffColorFilter(color,android.graphics.PorterDuff.Mode.SRC_IN));info=new ConnectionInfo(c,this::refresh);refresh();}
     int rowHeight(){return 2*lineHeight+18;}
     void refresh(){Context c=getContext();boolean airplane=DeviceApi.airplane(c);
         phone=UiLanguage.t(c,me.ancal.wmdroid.sdk.WmDevice.phone(c).caption());

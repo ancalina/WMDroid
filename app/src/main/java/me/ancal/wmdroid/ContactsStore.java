@@ -78,7 +78,27 @@ final class ContactsStore {
         try(Cursor rows=resolver.query(ContactsContract.Contacts.CONTENT_URI,new String[]{ContactsContract.Contacts._ID,ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE,ContactsContract.Contacts.DISPLAY_NAME_PRIMARY},null,null,ContactsContract.Contacts.SORT_KEY_ALTERNATIVE+" ASC,"+ContactsContract.Contacts._ID+" ASC")){contacts=readRows(rows);}
         // Two batched queries, never one Phone query per contact. Native File-as and
         // preferred-phone semantics differ from Android aggregate metadata.
-        try(Cursor phones=resolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,new String[]{ContactsContract.CommonDataKinds.Phone.CONTACT_ID,ContactsContract.CommonDataKinds.Phone.NUMBER,ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,ContactsContract.CommonDataKinds.Phone.IS_PRIMARY},null,null,ContactsContract.CommonDataKinds.Phone._ID+" ASC")){return withPhones(contacts,phones);}
+        try(Cursor phones=resolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,new String[]{ContactsContract.CommonDataKinds.Phone.CONTACT_ID,ContactsContract.CommonDataKinds.Phone.NUMBER,ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,ContactsContract.CommonDataKinds.Phone.IS_PRIMARY,ContactsContract.CommonDataKinds.Phone.TYPE},null,null,ContactsContract.CommonDataKinds.Phone._ID+" ASC")){return byFileAs(withPhones(contacts,phones));}
+    }
+    /** Native list order is File-as under the device collation; Android sort keys group Korean names by initial only. */
+    static WmContactsView.Entry[] byFileAs(WmContactsView.Entry[] entries){
+        java.text.Collator collator=java.text.Collator.getInstance();collator.setStrength(java.text.Collator.SECONDARY);
+        java.util.Arrays.sort(entries,(a,b)->{int r=collator.compare(a.name,b.name);return r!=0?r:Long.compare(Long.parseLong(a.key),Long.parseLong(b.key));});return entries;
+    }
+    /** outres 1211 list suffixes (w h m p c r f in English builds). */
+    private static String mark(int type){
+        // shortcut: follows the system language, not the WMDroid UI language; pass the UI locale in if they diverge in use.
+        boolean ko="ko".equals(java.util.Locale.getDefault().getLanguage());
+        switch(type){
+            case ContactsContract.CommonDataKinds.Phone.TYPE_WORK:return ko?"근":"w";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_HOME:return ko?"집":"h";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE:return ko?"휴":"m";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_PAGER:case ContactsContract.CommonDataKinds.Phone.TYPE_WORK_PAGER:return ko?"호":"p";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_CAR:return ko?"카":"c";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_RADIO:return ko?"무":"r";
+            case ContactsContract.CommonDataKinds.Phone.TYPE_FAX_WORK:case ContactsContract.CommonDataKinds.Phone.TYPE_FAX_HOME:return ko?"팩":"f";
+            default:return "";
+        }
     }
     /** Synthetic cursor entry point also enforces the provider boundary. */
     static WmContactsView.Entry[] readRows(Cursor rows){
@@ -98,7 +118,8 @@ final class ContactsStore {
             if(rows.isNull(0)||rows.getLong(0)<=0)throw new IllegalStateException("Invalid contact ID");
             String key=Long.toString(rows.getLong(0)),number=rows.isNull(1)?"":rows.getString(1);if(number.trim().isEmpty())continue;
             int rank=rows.getInt(2)!=0?2:rows.getInt(3)!=0?1:0;Integer old=ranks.get(key);if(old!=null&&old>=rank)continue;
-            ranks.put(key,rank);String formatted=PhoneNumberUtils.formatNumber(number);numbers.put(key,formatted==null?number:formatted);
+            ranks.put(key,rank);String formatted=PhoneNumberUtils.formatNumber(number);if(formatted==null)formatted=number;
+            String mark=rows.getColumnCount()>4&&!rows.isNull(4)?mark(rows.getInt(4)):"";numbers.put(key,mark.isEmpty()?formatted:String.format(java.util.Locale.ROOT,"%-16s%s",formatted,mark));
         }
         WmContactsView.Entry[] result=new WmContactsView.Entry[contacts.length];
         for(int i=0;i<contacts.length;i++){WmContactsView.Entry e=contacts[i];if(e==null)throw new IllegalArgumentException("Contact required");result[i]=new WmContactsView.Entry(e.key,e.name,numbers.get(e.key));}return result;

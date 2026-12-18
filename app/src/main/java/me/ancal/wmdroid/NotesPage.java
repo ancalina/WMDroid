@@ -5,7 +5,6 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import me.ancal.wmdroid.sdk.WmNotesView;
@@ -90,5 +89,5 @@ final class NotesPage extends FrameLayout {
     private boolean execute(Runnable action){try{worker.execute(action);return true;}catch(java.util.concurrent.RejectedExecutionException stopped){busy=false;client.editor().setEnabled(true);client.setMessage(null);notice();return false;}}
     private void failed(int ticket){failed(ticket,null);}
     private void failed(int ticket,Runnable error){handler.post(()->{if(ticket!=generation)return;busy=false;client.editor().setEnabled(true);client.setMessage(null);notice();if(error!=null)error.run();});}
-    private void notice(){Toast.makeText(getContext(),UiLanguage.t(getContext(),"메모를 변경하지 못했습니다. 입력은 유지됩니다. 저장 공간과 다른 변경을 확인하세요."),Toast.LENGTH_LONG).show();}
+    private void notice(){if(getContext() instanceof TodayActivity)((TodayActivity)getContext()).warn("메모를 변경하지 못했습니다. 입력은 유지됩니다. 저장 공간과 다른 변경을 확인하세요.");}
 }

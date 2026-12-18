@@ -98,6 +98,34 @@ final class CalendarStore {
         try(Cursor c=resolver.query(CalendarContract.Reminders.CONTENT_URI,new String[]{CalendarContract.Reminders._ID,CalendarContract.Reminders.MINUTES,CalendarContract.Reminders.METHOD},CalendarContract.Reminders.EVENT_ID+"=?",new String[]{String.valueOf(id)},null)){readReminders(event,c);}
         return event;
     }
+    /** Read-only roster. No account actions, attendee writes or invitation dispatch. */
+    me.ancal.wmdroid.sdk.WmAttendeesView.Entry[] attendees(long eventId){
+        if(eventId<0)throw new IllegalArgumentException("Event ID required");
+        String organizer;
+        try(Cursor event=resolver.query(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,eventId),new String[]{CalendarContract.Events.ORGANIZER},null,null,null)){
+            if(event==null||!event.moveToFirst())throw new IllegalStateException("Appointment unavailable");organizer=event.isNull(0)?"":event.getString(0);
+        }
+        String[] fields={CalendarContract.Attendees._ID,CalendarContract.Attendees.ATTENDEE_NAME,CalendarContract.Attendees.ATTENDEE_EMAIL,CalendarContract.Attendees.ATTENDEE_RELATIONSHIP,CalendarContract.Attendees.ATTENDEE_TYPE,CalendarContract.Attendees.ATTENDEE_STATUS};
+        ArrayList<me.ancal.wmdroid.sdk.WmAttendeesView.Entry> result=new ArrayList<>();
+        try(Cursor c=resolver.query(CalendarContract.Attendees.CONTENT_URI,fields,CalendarContract.Attendees.EVENT_ID+"=?",new String[]{String.valueOf(eventId)},CalendarContract.Attendees._ID+" ASC")){
+            if(c==null)throw new IllegalStateException("Attendee provider unavailable");while(c.moveToNext())result.add(readAttendee(c));
+        }
+        addOrganizer(result,eventId,organizer);
+        return result.toArray(new me.ancal.wmdroid.sdk.WmAttendeesView.Entry[0]);
+    }
+    private static void addOrganizer(ArrayList<me.ancal.wmdroid.sdk.WmAttendeesView.Entry> rows,long eventId,String organizer){
+        if(organizer.isEmpty())return;
+        for(me.ancal.wmdroid.sdk.WmAttendeesView.Entry entry:rows)if(entry.group==me.ancal.wmdroid.sdk.WmAttendeesView.Group.ORGANIZER)return;
+        for(int i=0;i<rows.size();i++){me.ancal.wmdroid.sdk.WmAttendeesView.Entry entry=rows.get(i);if(entry.address.equals(organizer)){rows.set(i,new me.ancal.wmdroid.sdk.WmAttendeesView.Entry(entry.key,entry.name,entry.address,me.ancal.wmdroid.sdk.WmAttendeesView.Group.ORGANIZER,entry.mark));return;}}
+        rows.add(0,new me.ancal.wmdroid.sdk.WmAttendeesView.Entry("organizer:"+eventId,organizer,organizer,me.ancal.wmdroid.sdk.WmAttendeesView.Group.ORGANIZER,me.ancal.wmdroid.sdk.WmAttendeesView.Mark.NONE));
+    }
+    static me.ancal.wmdroid.sdk.WmAttendeesView.Entry readAttendee(Cursor c){
+        if(c.isNull(0)||c.getLong(0)<0)throw new IllegalStateException("Attendee ID required");
+        String address=c.isNull(2)?"":c.getString(2),name=c.isNull(1)||c.getString(1).isEmpty()?address:c.getString(1);
+        me.ancal.wmdroid.sdk.WmAttendeesView.Group group=c.getInt(3)==CalendarContract.Attendees.RELATIONSHIP_ORGANIZER?me.ancal.wmdroid.sdk.WmAttendeesView.Group.ORGANIZER:c.getInt(4)==CalendarContract.Attendees.TYPE_OPTIONAL?me.ancal.wmdroid.sdk.WmAttendeesView.Group.OPTIONAL:me.ancal.wmdroid.sdk.WmAttendeesView.Group.REQUIRED;
+        int status=c.getInt(5);me.ancal.wmdroid.sdk.WmAttendeesView.Mark mark=status==CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED?me.ancal.wmdroid.sdk.WmAttendeesView.Mark.CHECK:status==CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED?me.ancal.wmdroid.sdk.WmAttendeesView.Mark.CROSS:status==CalendarContract.Attendees.ATTENDEE_STATUS_TENTATIVE?me.ancal.wmdroid.sdk.WmAttendeesView.Mark.QUESTION:me.ancal.wmdroid.sdk.WmAttendeesView.Mark.NONE;
+        return new me.ancal.wmdroid.sdk.WmAttendeesView.Entry(String.valueOf(c.getLong(0)),name,address,group,mark);
+    }
     /** Native editor has one alert. Other provider reminder forms remain intact. */
     static void readReminders(Event event,Cursor rows){
         if(rows==null)throw new IllegalStateException("약속 알림을 읽을 수 없습니다.");

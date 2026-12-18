@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -27,8 +26,6 @@ import me.ancal.wmdroid.sdk.WmChoice;
 import me.ancal.wmdroid.sdk.WmListSettingsPane;
 import me.ancal.wmdroid.sdk.WmStrings;
 import me.ancal.wmdroid.sdk.WmPropertySheet;
-import me.ancal.wmdroid.sdk.WmRadioMenu;
-import me.ancal.wmdroid.sdk.WmScrollView;
 
 /** shellres 14421: item list 901; Move Up/Down 902/903; Options 904.
  * Control relationships and captions follow the ROM. Dimensions retain the
@@ -36,7 +33,7 @@ import me.ancal.wmdroid.sdk.WmScrollView;
  */
 final class TodaySettingsPage extends LinearLayout implements WmControls.BackHandler,WmControls.RestyleListener,WmControls.LanguageListener {
     interface Options { boolean available(String id); void open(String id); }
-    public void onWmRestyle(Typeface regular,Typeface bold,int selection,int tabColor){closePopup();this.font=regular;}
+    public void onWmRestyle(Typeface regular,Typeface bold,int selection,int tabColor){closePopup();this.font=regular;if(popups!=null)popups.setFont(regular);}
     public void onWmLanguageChanged(String language){
         closePopup();
         sheet.setPageTitle(0,WmStrings.text(getContext(),language,"모양"));
@@ -67,8 +64,7 @@ final class TodaySettingsPage extends LinearLayout implements WmControls.BackHan
     private WmChoice sessionHours;
     private FrameLayout session;
     private WmListSettingsPane pane;
-    private View popup;
-    private int popupGeneration;
+    private ChoicePopup popups;
     private boolean syncing;
     private volatile boolean listening;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -84,7 +80,7 @@ final class TodaySettingsPage extends LinearLayout implements WmControls.BackHan
         for(int i=0;i<order.size();i++){String id=order.get(i);names.put(id,labels[i]);enabled.put(id,prefs.getBoolean("item_"+id,true));}
         rose=prefs.getBoolean("rose",false);setOrientation(VERTICAL);setBackgroundColor(Color.WHITE);
         content=new FrameLayout(c);
-        contentFrame=new FrameLayout(c);
+        contentFrame=new FrameLayout(c);popups=new ChoicePopup(contentFrame,font);
         sheet=new WmPropertySheet(c,font,LauncherTheme.color(c,0xffc9e7e9,rose));
         sheet.addPage(UiLanguage.t(c,"모양"),appearance(theme,clock));
         buildItems();sheet.addPage(UiLanguage.t(c,"항목"),content);
@@ -153,21 +149,8 @@ final class TodaySettingsPage extends LinearLayout implements WmControls.BackHan
         int hours=TodaySession.hours(prefs);if(hours==0)closePopup();
         syncing=true;try{sessionEnabled.setChecked(hours!=0);sessionHours.setEnabled(hours!=0);sessionHours.setSelectedIndex(hours==0?3:hours-1);}finally{syncing=false;}
     }
-    private void openSessionHours(WmChoice source){
-        if(!sessionHours.isEnabled()||!sessionHours.isShown()||contentFrame.getWidth()<=0||contentFrame.getHeight()<=0)return;
-        closePopup();final int generation=popupGeneration;
-        WmRadioMenu menu=new WmRadioMenu(getContext(),font,sessionHours.choices(),sessionHours.selectedIndex(),UiLanguage.t(getContext()," 선택됨"),LauncherTheme.selection(getContext(),rose),index->{if(generation!=popupGeneration)return;closePopup();sessionHours.choose(index);});
-        menu.enableChoiceKeyboard(sessionHours.selectedIndex(),index->{if(generation==popupGeneration)sessionHours.choose(index);},()->{if(generation==popupGeneration){closePopup();if(sessionHours.isShown())sessionHours.requestFocus();}});
-        menu.enableChoiceCharacterSearch(sessionHours.displaySortLocale(),index->{if(generation==popupGeneration&&sessionHours.isEnabled())sessionHours.chooseCharacterDisplayIndex(index);});
-        Rect anchor=new Rect(0,0,sessionHours.getWidth(),sessionHours.getHeight());contentFrame.offsetDescendantRectToMyCoords(sessionHours,anchor);
-        int width=Math.min(contentFrame.getWidth(),Math.max(anchor.width(),menu.menuWidth())),desired=menu.choiceDropdownHeight(222);
-        int below=Math.max(0,contentFrame.getHeight()-anchor.bottom),above=Math.max(0,anchor.top);boolean down=below>=desired||below>=above;
-        int height=Math.min(desired,Math.max(1,down?below:above)),top=down?anchor.bottom:Math.max(0,anchor.top-height);
-        FrameLayout overlay=new FrameLayout(getContext());overlay.setOnClickListener(view->closePopup());WmScrollView scroll=new WmScrollView(getContext(),menu);
-        FrameLayout.LayoutParams fit=new FrameLayout.LayoutParams(width,height);fit.leftMargin=Math.max(0,Math.min(contentFrame.getWidth()-width,anchor.left));fit.topMargin=Math.max(0,Math.min(contentFrame.getHeight()-height,top));overlay.addView(scroll,fit);
-        popup=overlay;contentFrame.addView(overlay,new FrameLayout.LayoutParams(-1,-1));WmChoice.bindDropdown(sessionHours,overlay);menu.requestFocus();
-    }
-    private boolean closePopup(){popupGeneration++;if(popup==null)return false;contentFrame.removeView(popup);popup=null;return true;}
+    private void openSessionHours(WmChoice source){popups.open(sessionHours);}
+    private boolean closePopup(){return popups!=null&&popups.close();}
     @Override public boolean back(){return closePopup();}
     private void render(){
         Map<String,View> retained=new HashMap<>();

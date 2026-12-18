@@ -18,7 +18,7 @@ final class CalendarDraft {
             &&java.util.Arrays.equals(range(zone),other.range(zone));
     }
     long[] range(ZoneId zone){
-        if(startDate==null||endDate==null)throw new IllegalArgumentException("시작·종료 날짜를 입력하세요.");
+        if(startDate==null||endDate==null)throw new IllegalArgumentException("시작 날짜와 종료 날짜를 입력하세요.");
         if(allDay){if(endDate.isBefore(startDate))throw new IllegalArgumentException("종료 날짜는 시작 날짜보다 빠를 수 없습니다.");return new long[]{startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()};}
         LocalDateTime start=LocalDateTime.of(startDate,startTime),end=LocalDateTime.of(endDate,endTime);
         if(zone.getRules().getValidOffsets(start).isEmpty()||zone.getRules().getValidOffsets(end).isEmpty())throw new IllegalArgumentException("일광 절약 시간 전환으로 존재하지 않는 시각입니다.");

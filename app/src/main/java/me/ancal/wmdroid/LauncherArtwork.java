@@ -52,11 +52,15 @@ final class LauncherArtwork {
    case R.drawable.wm_clock:path="launcher/icons/clock.png";width=64;height=64;symbol="🕒";break;
    case R.drawable.wm_contacts:path="launcher/icons/contacts.png";width=64;height=64;symbol="👥";break;
    case R.drawable.wm_cpl_about:path="settings/about.png";width=64;height=64;symbol="ℹ️";break;
+   case R.drawable.wm_cpl_updates:path="settings/updates.png";width=64;height=64;symbol="🔄";break;
    case R.drawable.wm_cpl_backlight:path="settings/backlight.png";width=64;height=64;symbol="💡";break;
    case R.drawable.wm_cpl_bluetooth:path="settings/bluetooth.png";width=64;height=64;symbol="🔵";break;
    case R.drawable.wm_cpl_connections:path="settings/connections.png";width=64;height=64;symbol="🔗";break;
    case R.drawable.wm_cpl_language:path="settings/language.png";width=64;height=64;symbol="🌐";break;
    case R.drawable.wm_cpl_lock:path="settings/lock.png";width=64;height=64;symbol="🔒";break;
+   case R.drawable.wm_cpl_remove_programs:path="settings/remove-programs.png";width=64;height=64;symbol="🗑️";break;
+   case R.drawable.wm_cpl_input:path="settings/input.png";width=64;height=64;symbol="⌨️";break;
+   case R.drawable.wm_cpl_screen:path="settings/screen.png";width=64;height=64;symbol="🖥️";break;
    case R.drawable.wm_cpl_menu:path="settings/menu.png";width=64;height=64;symbol="📋";break;
    case R.drawable.wm_cpl_performance:path="settings/performance.png";width=64;height=64;symbol="⚙️";break;
    case R.drawable.wm_cpl_power:path="settings/power.png";width=64;height=64;symbol="🔋";break;

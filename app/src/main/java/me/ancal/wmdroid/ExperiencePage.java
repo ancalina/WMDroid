@@ -19,7 +19,7 @@ final class ExperiencePage extends LinearLayout implements WmControls.LanguageLi
     private final SharedPreferences prefs;
     private final Typeface font;
     private final LinearLayout rows;
-    private final CheckBox enabled,scan,repaint,hold;
+    private final CheckBox enabled,scan,repaint,hold,wait,lineScroll,color16,pixels,lcd;
     private final EditText delay,lines,multiplier;
 
     ExperiencePage(Context context,SharedPreferences prefs,Typeface font){
@@ -34,7 +34,12 @@ final class ExperiencePage extends LinearLayout implements WmControls.LanguageLi
         multiplier=number("지연 배수","retro_delay_scale",1000,250,4000,true);
         repaint=check("한 번 재그리기","retro_repaint",false);
         hold=check("길게 누르기 고리","retro_hold",true);
-        CheckBox[] checks={enabled,scan,repaint,hold};String[] keys={"retro_enabled","retro_scan","retro_repaint","retro_hold"};for(int i=0;i<checks.length;i++){final String key=keys[i];checks[i].setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(key,on).apply());}
+        wait=check("대기 커서 표시","retro_wait",true);
+        lineScroll=check("줄 단위 스크롤","retro_line_scroll",true);
+        color16=check("16비트 색 (65,536색)","retro_color16",true);
+        pixels=check("VGA 픽셀 그대로 확대","retro_pixels",false);
+        lcd=check("LCD 화면 느낌","retro_lcd",false);
+        CheckBox[] checks={enabled,scan,repaint,hold,wait,lineScroll,color16,pixels,lcd};String[] keys={"retro_enabled","retro_scan","retro_repaint","retro_hold","retro_wait","retro_line_scroll","retro_color16","retro_pixels","retro_lcd"};for(int i=0;i<checks.length;i++){final String key=keys[i];checks[i].setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(key,on).apply());}
         android.text.TextWatcher watch=new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int c){}public void afterTextChanged(android.text.Editable value){save();}};
         for(EditText field:new EditText[]{delay,lines,multiplier})field.addTextChangedListener(watch);
         addView(new ClassicScrollView(context,rows),new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT));
@@ -82,6 +87,6 @@ final class ExperiencePage extends LinearLayout implements WmControls.LanguageLi
         }
         prefs.edit().putBoolean("retro_enabled",enabled.isChecked()).putInt("applet_delay",delayValue)
             .putBoolean("retro_scan",scan.isChecked()).putInt("retro_band_lines",linesValue).putInt("retro_delay_scale",scaleValue).remove("retro_paint_ms")
-            .putBoolean("retro_repaint",repaint.isChecked()).putBoolean("retro_hold",hold.isChecked()).apply();return true;
+            .putBoolean("retro_repaint",repaint.isChecked()).putBoolean("retro_hold",hold.isChecked()).putBoolean("retro_wait",wait.isChecked()).putBoolean("retro_line_scroll",lineScroll.isChecked()).putBoolean("retro_color16",color16.isChecked()).putBoolean("retro_pixels",pixels.isChecked()).putBoolean("retro_lcd",lcd.isChecked()).apply();return true;
     }
 }

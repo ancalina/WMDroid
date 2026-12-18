@@ -80,7 +80,7 @@ final class TodayModules {
     static List<Module> discover(Context c){
         List<Module> result=new ArrayList<>();PackageManager pm=c.getPackageManager();
         List<ProviderInfo> providers=new ArrayList<>();
-        try{if(Build.VERSION.SDK_INT>=19){for(ResolveInfo info:pm.queryIntentContentProviders(new Intent(TodayContract.DISCOVER),PackageManager.GET_META_DATA))if(info.providerInfo!=null)providers.add(info.providerInfo);}else{List<ProviderInfo> legacy=pm.queryContentProviders(null,0,PackageManager.GET_META_DATA);if(legacy!=null)providers.addAll(legacy);}}catch(RuntimeException unavailable){return result;}
+        if(Build.VERSION.SDK_INT>=19){for(ResolveInfo info:pm.queryIntentContentProviders(new Intent(TodayContract.DISCOVER),PackageManager.GET_META_DATA))if(info.providerInfo!=null)providers.add(info.providerInfo);}else{List<ProviderInfo> legacy=pm.queryContentProviders(null,0,PackageManager.GET_META_DATA);if(legacy!=null)providers.addAll(legacy);}
         for(ProviderInfo p:providers){if(p==null||!p.enabled||!p.exported||p.authority==null||p.authority.contains(";")||p.metaData==null||p.metaData.getInt(TodayContract.VERSION_META,0)!=TodayContract.VERSION||p.readPermission!=null)continue;
             result.add(new Module(p,pm));
         }
@@ -89,7 +89,9 @@ final class TodayModules {
     void refresh(){
         if(stopped)return;cancel();int ticket=++generation;signal=Build.VERSION.SDK_INT>=16?new ModernQuery(UiLanguage.language(context)):new Query(UiLanguage.language(context));final Query querySignal=signal;
         pending=io.submit(()->{
-            List<Module> found=Collections.unmodifiableList(discover(context));
+            final List<Module> found;
+            try{found=Collections.unmodifiableList(discover(context));}
+            catch(RuntimeException unavailable){return;}
             List<Module> selected=new ArrayList<>();for(Module module:found)if(context.getSharedPreferences("today",Context.MODE_PRIVATE).getBoolean("module_"+module.authority,false))selected.add(module);
             main.post(()->{
                 if(stopped||ticket!=generation||querySignal.isCanceled())return;
@@ -117,7 +119,8 @@ final class TodayModules {
             if(querySignal.isCanceled())return;
             Uri uri=TodayContract.rows(module.authority);
             try(Cursor cursor=querySignal.query(context.getContentResolver(),uri.buildUpon().appendQueryParameter("language",querySignal.language).build())){
-                if(cursor!=null){int[] columns=new int[TodayContract.COLUMNS.length];for(int i=0;i<columns.length;i++)columns[i]=cursor.getColumnIndexOrThrow(TodayContract.COLUMNS[i]);Set<String> ids=new HashSet<>();
+                if(cursor==null)continue;
+                int[] columns=new int[TodayContract.COLUMNS.length];for(int i=0;i<columns.length;i++)columns[i]=cursor.getColumnIndexOrThrow(TodayContract.COLUMNS[i]);Set<String> ids=new HashSet<>();
                 for(int i=0;i<TodayContract.MAX_ROWS&&cursor.moveToNext();i++){
                     String id=text(cursor,columns[0]),title=text(cursor,columns[1]);if(id.isEmpty()||title.isEmpty()||!ids.add(id))continue;
                     Row row=new Row(module,id,title,text(cursor,columns[2]),cursor.getInt(columns[3]),text(cursor,columns[4]));
@@ -125,8 +128,8 @@ final class TodayModules {
                         row=new Row(module,id,title,row.detail,row.icon,row.activity,cached.view,cached.height);break;
                     }
                     batch.add(row);
-                }}
-            }catch(RuntimeException unavailable){/* A disabled/uninstalled/failing module cannot replace other modules. */}
+                }
+            }catch(RuntimeException unavailable){continue;}
             batches.put(module.authority,batch);rows.clear();
             for(List<Row> current:batches.values())rows.addAll(current);
             deliver(rows,ticket,querySignal);

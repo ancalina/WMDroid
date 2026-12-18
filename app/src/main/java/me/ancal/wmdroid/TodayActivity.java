@@ -80,6 +80,7 @@ public final class TodayActivity extends Activity {
     private java.time.LocalDate calendarLaunchDay;
     private CalendarStore.Occurrence calendarLaunchOccurrence;
     private me.ancal.wmdroid.sdk.WmCommandBar homeCommands;
+    private ScrollView homeScroll;
     private TodayConnectionsView wireless;
     private int statusBubble=-1;
     private StatusPanel activeStatusPanel;
@@ -123,7 +124,9 @@ public final class TodayActivity extends Activity {
     private int accent;
     private boolean pendingAppearance,pendingLanguage,rebuildingAppearance;
     private final Runnable applySettings=()->applyLiveSettings();
+    private void applyRetro(){me.ancal.wmdroid.sdk.WmRetro.apply(this,prefs.getBoolean("retro_enabled",true),prefs.getBoolean("retro_line_scroll",true),prefs.getBoolean("retro_color16",true),prefs.getBoolean("retro_pixels",false),prefs.getBoolean("retro_lcd",false));}
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsChanged=(store,key)->{
+        if(key!=null&&key.startsWith("retro_"))applyRetro();
         if(key!=null&&key.startsWith("update_"))return;
         if(key!=null){pendingAppearance|=key.startsWith("theme_")||key.startsWith("font_")||key.startsWith("item_")||key.startsWith("module_")||key.equals("today_order")||key.equals("wallpaper_tint")||key.equals("rose")||key.equals("language")||key.equals("title_clock")||key.equals("analog_clock");pendingLanguage|=key.equals("language");}
         if("calendar_flags".equals(key))loadCalendar();
@@ -141,6 +144,8 @@ public final class TodayActivity extends Activity {
             if(Intent.ACTION_PACKAGE_ADDED.equals(action)||Intent.ACTION_PACKAGE_REMOVED.equals(action)||Intent.ACTION_PACKAGE_CHANGED.equals(action)||Intent.ACTION_PACKAGE_REPLACED.equals(action)){
                 preparedStart=null;if(modules!=null)modules.refresh();return;
             }
+            // shortcut: a plug change while another app is in front applies on the next resume; a manifest receiver would cover it.
+            if(Intent.ACTION_BATTERY_CHANGED.equals(action))BacklightPage.applyTimeout(context,prefs);
             refresh();
             if(MessageNotifications.CHANGED.equals(action))refreshMessageNotifications();
             if(Intent.ACTION_TIME_TICK.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action)||Intent.ACTION_DATE_CHANGED.equals(action)){
@@ -165,13 +170,12 @@ public final class TodayActivity extends Activity {
         });
         loadFonts();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         getWindow().setWindowAnimations(0);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         overridePendingTransition(0, 0);
         if(Build.VERSION.SDK_INT>=21)getWindow().setNavigationBarColor(Color.rgb(20,117,126));
-        buildHome();BrightnessPage.apply(this,prefs);prefs.registerOnSharedPreferenceChangeListener(settingsChanged);ProgramsPage.prewarm(this,worker);boolean restoredNotes=restoreNotes(saved),restoredContact=restoreContactEditor(saved);boolean restoredAppointment=restoreAppointment(saved,!restoredNotes&&!restoredContact);boolean restoredSettings=!restoredNotes&&!restoredContact&&!restoredAppointment&&restoreSettingsGrid(saved);if(!restoredNotes&&!restoredContact&&!restoredAppointment&&!restoredSettings)handleShellCommand(getIntent());if(saved!=null&&saved.getBoolean("today_session_foreground",false))foregroundTodaySession();
+        applyRetro();buildHome();BrightnessPage.apply(this,prefs);prefs.registerOnSharedPreferenceChangeListener(settingsChanged);ProgramsPage.prewarm(this,worker);boolean restoredNotes=restoreNotes(saved),restoredContact=restoreContactEditor(saved);boolean restoredAppointment=restoreAppointment(saved,!restoredNotes&&!restoredContact);boolean restoredSettings=!restoredNotes&&!restoredContact&&!restoredAppointment&&restoreSettingsGrid(saved);if(!restoredNotes&&!restoredContact&&!restoredAppointment&&!restoredSettings)handleShellCommand(getIntent());if(saved!=null&&saved.getBoolean("today_session_foreground",false))foregroundTodaySession();
         IntentFilter wake=new IntentFilter(Intent.ACTION_SCREEN_OFF);
         wake.addAction(Intent.ACTION_SCREEN_ON);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(ownerWake,wake,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(ownerWake,wake);
@@ -179,7 +183,7 @@ public final class TodayActivity extends Activity {
     }
 
     @Override protected void onResume() {
-        super.onResume();TaskReminders.schedule(this);refreshContacts();preparedStart=null;BrightnessPage.apply(this,prefs);
+        super.onResume();TaskReminders.schedule(this);refreshContacts();preparedStart=null;BrightnessPage.apply(this,prefs);BacklightPage.applyTimeout(this,prefs);
         resumed=true;
         if (!receiving) {
             IntentFilter filter = new IntentFilter(MessageNotifications.CHANGED);
@@ -195,7 +199,7 @@ public final class TodayActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        resumed=false;
+        resumed=false;++appointmentDetailsRequest;++attendeeRequest;++appointmentEditRequest;
         cancelApplet();
         if(modules!=null)modules.pause();
         if(currentDialog!=null&&currentDialog.spec.onClose!=null)currentDialog.spec.onClose.run();
@@ -222,7 +226,7 @@ public final class TodayActivity extends Activity {
         case "media":openMedia();break;
         case "programs":programs();break;case "settings":settings();break;case "help":help();break;
     }}
-    @Override public void onBackPressed() { if(pendingApplet!=null){cancelApplet();return;} if (startMenu != null) {if(!me.ancal.wmdroid.sdk.WmControls.back(startMenu))closeStart();} else if(todayForeground){restoreSessionWindow();} else if(currentDialog!=null&&currentDialog.spec.view instanceof CalendarPage&&((CalendarPage)currentDialog.spec.view).backPicker())return;else if(currentDialog!=null&&me.ancal.wmdroid.sdk.WmControls.back(currentDialog.spec.view))return;else if(currentDialog!=null&&currentDialog.spec.onBack!=null)currentDialog.spec.onBack.run();else closePage(); }
+    @Override public void onBackPressed() { if(messageBox!=null){messageBox.back();return;} if(pendingApplet!=null){cancelApplet();return;} if (startMenu != null) {if(!me.ancal.wmdroid.sdk.WmControls.back(startMenu))closeStart();} else if(todayForeground){restoreSessionWindow();} else if(currentDialog!=null&&currentDialog.spec.view instanceof CalendarPage&&((CalendarPage)currentDialog.spec.view).backPicker())return;else if(currentDialog!=null&&me.ancal.wmdroid.sdk.WmControls.back(currentDialog.spec.view))return;else if(currentDialog!=null&&currentDialog.spec.onBack!=null)currentDialog.spec.onBack.run();else closePage(); }
 
     private void resumePowerSession(){
         if(!((android.os.PowerManager)getSystemService(POWER_SERVICE)).isScreenOn())return;
@@ -234,7 +238,7 @@ public final class TodayActivity extends Activity {
     }
     private void foregroundTodaySession(){
         closeStart();if(currentDialog==null||todayForeground)return;
-        sessionFocus=currentDialog.window.findFocus();todayForeground=true;
+        sessionFocus=currentDialog.window.findFocus();todayForeground=true;++appointmentDetailsRequest;++attendeeRequest;++appointmentEditRequest;
         // Foreground Today without closing the retained editor or its dialog stack.
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(screen.getWindowToken(),0);
         currentDialog.window.setVisibility(View.INVISIBLE);
@@ -325,7 +329,7 @@ public final class TodayActivity extends Activity {
     }
     private void populateFontChoices(LinearLayout choices){
         choices.removeAllViews();String selected=LauncherFonts.selected(prefs).id;
-        android.widget.CheckBox hybrid=new android.widget.CheckBox(this);ClassicUi.check(hybrid,regular);me.ancal.wmdroid.sdk.WmControls.bindText(hybrid,UiLanguage.language(this),"영문·숫자·기호에 원본 Tahoma 사용");hybrid.setChecked(prefs.getBoolean("font_hybrid",true));hybrid.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("font_hybrid",on).apply();});choices.addView(hybrid,new LinearLayout.LayoutParams(-1,44));
+        android.widget.CheckBox hybrid=new android.widget.CheckBox(this);ClassicUi.check(hybrid,regular);me.ancal.wmdroid.sdk.WmControls.bindText(hybrid,UiLanguage.language(this),"영문, 숫자, 기호에 원본 Tahoma 사용");hybrid.setChecked(prefs.getBoolean("font_hybrid",true));hybrid.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("font_hybrid",on).apply();});choices.addView(hybrid,new LinearLayout.LayoutParams(-1,44));
         android.widget.CheckBox smoothing=new android.widget.CheckBox(this);ClassicUi.check(smoothing,regular);me.ancal.wmdroid.sdk.WmControls.bindText(smoothing,UiLanguage.language(this),"글꼴 가장자리 부드럽게");smoothing.setChecked(prefs.getBoolean("font_smoothing",true));smoothing.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("font_smoothing",on).apply());choices.addView(smoothing,new LinearLayout.LayoutParams(-1,44));
         for(LauncherFonts.Family family:LauncherFonts.all(prefs)){
             LinearLayout choice=column();choice.setPadding(8,4,8,4);ClassicUi.entryBackground(choice,prefs.getBoolean("rose",false));choice.setSelected(family.id.equals(selected));choice.setTag(family);choice.setContentDescription(ui(family.label)+(family.id.equals(selected)?ui(" 선택됨"):""));
@@ -361,7 +365,7 @@ public final class TodayActivity extends Activity {
     private void resourcePackSettings(){
         LinearLayout panel=column();panel.setPadding(12,8,12,8);
         resourcePackInfo=authoredText("리소스팩 정보를 읽는 중입니다.");panel.addView(resourcePackInfo,new LinearLayout.LayoutParams(-1,-2));
-        TextView help=authoredText("아이콘·글꼴·소리·배경 ZIP을 가져옵니다.");panel.addView(help,new LinearLayout.LayoutParams(-1,-2));
+        TextView help=authoredText("아이콘, 글꼴, 소리, 배경 ZIP을 가져옵니다.");panel.addView(help,new LinearLayout.LayoutParams(-1,-2));
         show(dialog("리소스팩",new ClassicScrollView(this,panel)).setPropertySheet(null).setCommands("가져오기",this::startResourcePackImport,"기본값",()->changeResourcePack(null,true)).setOnLanguageChanged(this::refreshResourcePackInfo).create());
         refreshResourcePackInfo();
     }
@@ -374,14 +378,14 @@ public final class TodayActivity extends Activity {
         });
     }
     private void startResourcePackImport(){
-        if(resourcePackBusy){toast("리소스팩을 적용하는 중입니다.");return;}
+        if(resourcePackBusy)return;
         Intent picker=new Intent(Build.VERSION.SDK_INT>=19?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivityForResult(picker,102);overridePendingTransition(0,0);}catch(RuntimeException absent){toast("파일 선택기를 열 수 없습니다.");}
+        try{startActivityForResult(picker,102);overridePendingTransition(0,0);}catch(RuntimeException absent){warn("파일 선택기를 열 수 없습니다.");}
     }
     private void changeResourcePack(Uri uri,boolean reset){
-        if(resourcePackBusy){toast("리소스팩을 적용하는 중입니다.");return;}
-        if(!reset&&(uri==null||!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))){toast("리소스팩을 읽을 수 없습니다.");return;}
-        resourcePackBusy=true;toast("리소스팩을 적용하는 중입니다.");
+        if(resourcePackBusy)return;
+        if(!reset&&(uri==null||!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme()))){warn("리소스팩을 읽을 수 없습니다.");return;}
+        resourcePackBusy=true;busy(true);
         worker.execute(()->{
             try{
                 if(reset)me.ancal.wmdroid.sdk.WmResources.reset(this);
@@ -391,16 +395,16 @@ public final class TodayActivity extends Activity {
                         me.ancal.wmdroid.sdk.WmResources.install(this,input);installed=true;
                     }catch(IOException|RuntimeException failure){if(!installed)throw failure;}
                 }
-                handler.post(()->{resourcePackBusy=false;if(destroyed)return;closeStart();preparedStart=null;failedFontPreviews.clear();retryLiveFonts();pendingAppearance=true;applyLiveSettings();refreshResourcePackInfo();toast("리소스팩 설정을 적용했습니다.");});
-            }catch(IOException|RuntimeException failure){handler.post(()->{resourcePackBusy=false;if(!destroyed)toast("리소스팩을 적용하지 못했습니다. ZIP 형식을 확인하세요.");});}
+                handler.post(()->{resourcePackBusy=false;busy(false);if(destroyed)return;closeStart();preparedStart=null;failedFontPreviews.clear();retryLiveFonts();pendingAppearance=true;applyLiveSettings();refreshResourcePackInfo();});
+            }catch(IOException|RuntimeException failure){handler.post(()->{resourcePackBusy=false;busy(false);if(!destroyed)warn("리소스팩을 적용하지 못했습니다. ZIP 형식을 확인하세요.");});}
         });
     }
     private void startFontImport(boolean heavy){
-        if(fontImportBusy){toast("글꼴을 가져오는 중입니다.");return;}
-        LauncherFonts.Family selected=LauncherFonts.selected(prefs);if(heavy&&!selected.id.startsWith("custom_")){toast("가져온 글꼴을 먼저 선택하세요.");return;}
+        if(fontImportBusy)return;
+        LauncherFonts.Family selected=LauncherFonts.selected(prefs);if(heavy&&!selected.id.startsWith("custom_")){warn("가져온 글꼴을 먼저 선택하세요.");return;}
         pendingFontFamily=heavy?selected.id:null;
         Intent picker=new Intent(Build.VERSION.SDK_INT>=19?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivityForResult(picker,heavy?101:100);overridePendingTransition(0,0);}catch(RuntimeException absent){pendingFontFamily=null;toast("파일 선택기를 열 수 없습니다.");}
+        try{startActivityForResult(picker,heavy?101:100);overridePendingTransition(0,0);}catch(RuntimeException absent){pendingFontFamily=null;warn("파일 선택기를 열 수 없습니다.");}
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("today_session_foreground",todayForeground);out.putBundle("today_session",todaySession.save());out.putBoolean("today_session_power_pending",sessionPowerPending);out.putBoolean("owner_wake_pending",ownerWakePending);if(pendingAppointmentState!=null)out.putBundle("appointment_editor",pendingAppointmentState);else for(UiDialog owner=currentDialog;owner!=null;owner=owner.previous)if(owner.spec.view instanceof AppointmentPage){out.putBundle("appointment_editor",appointmentState((AppointmentPage)owner.spec.view,owner));break;}if(currentDialog!=null&&currentDialog.spec.view instanceof SettingsPage)out.putBundle("settings_grid",((SettingsPage)currentDialog.spec.view).saveInteractionState());if(pendingFontFamily!=null)out.putString("font_import_family",pendingFontFamily);for(UiDialog dialog=currentDialog;dialog!=null;dialog=dialog.previous)if(dialog.spec.view instanceof ContactEditorPage){out.putBundle("contact_editor",((ContactEditorPage)dialog.spec.view).saveState());break;}for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof NotesPage){Bundle note=((NotesPage)d.spec.view).saveState();if(note!=null)out.putBundle("notes_draft",note);else out.putBundle("notes_list",((NotesPage)d.spec.view).client.saveInteractionState());break;}if(notesPropertiesForm!=null&&notesPropertiesState!=null){Bundle properties=new Bundle(notesPropertiesState);properties.putString("name",notesPropertiesForm.name());String[] ids=properties.getStringArray("folder_ids");if(ids!=null&&notesPropertiesForm.folderIndex()<ids.length)properties.putString("chosen_folder",ids[notesPropertiesForm.folderIndex()]);properties.putInt("caret_start",notesPropertiesForm.nameField().getSelectionStart());properties.putInt("caret_end",notesPropertiesForm.nameField().getSelectionEnd());out.putBundle("notes_properties",properties);}}
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -409,17 +413,17 @@ public final class TodayActivity extends Activity {
         if(request==102){if(result==RESULT_OK&&data!=null&&data.getData()!=null)changeResourcePack(data.getData(),false);return;}
         if(request!=100&&request!=101)return;
         String boldFor=request==101?pendingFontFamily:null;pendingFontFamily=null;if(result!=RESULT_OK||data==null||data.getData()==null)return;
-        if(request==101&&boldFor==null){toast("가져온 글꼴을 먼저 선택하세요.");return;}
-        Uri uri=data.getData();if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme())){toast("글꼴을 읽을 수 없습니다.");return;}
-        fontImportBusy=true;toast("글꼴을 가져오는 중입니다.");worker.execute(()->{
+        if(request==101&&boldFor==null){warn("가져온 글꼴을 먼저 선택하세요.");return;}
+        Uri uri=data.getData();if(!"content".equals(uri.getScheme())&&!"file".equals(uri.getScheme())){warn("글꼴을 읽을 수 없습니다.");return;}
+        fontImportBusy=true;busy(true);worker.execute(()->{
             try(InputStream input=getContentResolver().openInputStream(uri)){
                 String name="가져온 글꼴";try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0))name=cursor.getString(0);}catch(RuntimeException absent){}
                 name=name.replaceAll("[\\p{Cntrl}]","").trim();if(name.isEmpty())name="가져온 글꼴";if(name.length()>80)name=name.substring(0,80);final String label=name;
                 java.io.File file=me.ancal.wmdroid.sdk.WmFontFile.importFont(this,input);
                 // The imported catalog belongs to the application, even if its picker Activity was recreated.
                 LauncherFonts.install(getApplicationContext().getSharedPreferences("today",0),file,label,boldFor);
-                handler.post(()->{fontImportBusy=false;if(destroyed)return;retryLiveFonts();if(fontChoices!=null&&fontChoices.getWindowToken()!=null)populateFontChoices(fontChoices);toast("글꼴을 적용했습니다.");});
-            }catch(IOException|org.json.JSONException|RuntimeException failure){handler.post(()->{fontImportBusy=false;if(!destroyed)toast("글꼴을 읽을 수 없습니다. TTF·OTF, 최대 16MB를 확인하세요.");});}
+                handler.post(()->{fontImportBusy=false;busy(false);if(destroyed)return;retryLiveFonts();if(fontChoices!=null&&fontChoices.getWindowToken()!=null)populateFontChoices(fontChoices);});
+            }catch(IOException|org.json.JSONException|RuntimeException failure){handler.post(()->{fontImportBusy=false;busy(false);if(!destroyed)warn("글꼴을 읽을 수 없습니다. TTF 또는 OTF, 최대 16MB를 확인하세요.");});}
         });
     }
 
@@ -434,6 +438,7 @@ public final class TodayActivity extends Activity {
         me.ancal.wmdroid.sdk.WmStartMenu openMenu=visibleStartMenu();
         if(!pendingAppearance){if(openMenu!=null)restyleStart(openMenu);BrightnessPage.apply(this,prefs);refresh();return;}
         pendingAppearance=false;UiDialog active=currentDialog;FrameLayout attachedScreen=screen;
+        final int homePosition=homeScroll==null?0:homeScroll.getScrollY();
         FrameLayout attachedStart=openMenu==null?null:startMenu;
         // Keep the shared Start surface attached while replacing Today chrome.
         // Status and command popups retain their normal close/reopen lifecycle.
@@ -442,6 +447,11 @@ public final class TodayActivity extends Activity {
         loadLiveFonts();rebuildingAppearance=true;
         try{buildHome();}finally{rebuildingAppearance=false;}
         FrameLayout freshHome=screen;screen=attachedScreen;
+        if(homePosition>0)homeScroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            @Override public void onLayoutChange(View view,int left,int top,int right,int bottom,int oldLeft,int oldTop,int oldRight,int oldBottom){
+                view.removeOnLayoutChangeListener(this);view.scrollTo(0,homePosition);
+            }
+        });
         // Leave the active editor attached: replacing the Activity content loses
         // focus/IME state even when the same EditText object is added back.
         for(int i=screen.getChildCount()-1;i>=0;i--){View child=screen.getChildAt(i);if((active==null||child!=active.window)&&child!=attachedPointer&&child!=attachedStart)screen.removeViewAt(i);}
@@ -470,7 +480,7 @@ public final class TodayActivity extends Activity {
         LinearLayout main = column(); screen.addView(main, new FrameLayout.LayoutParams(-1, -1));
         homeTitle=titleBar("시작",null,false);main.addView(homeTitle,new LinearLayout.LayoutParams(-1,52));
         status=vgaText("",24,false);status.setVisibility(View.GONE);
-        ScrollView scroll = new ScrollView(this); scroll.setOverScrollMode(View.OVER_SCROLL_NEVER); scroll.setFillViewport(true);
+        ScrollView scroll = new me.ancal.wmdroid.sdk.WmLineScrollView(this);homeScroll=scroll; scroll.setOverScrollMode(View.OVER_SCROLL_NEVER); scroll.setFillViewport(true);
         todayList=new WmToday.Layout(this,todayStyle());body=todayList;todayRows=todayList.rows();
         scroll.setVerticalScrollBarEnabled(false); scroll.addView(body);
         main.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -869,31 +879,117 @@ public final class TodayActivity extends Activity {
     private void saveTasks(JSONArray tasks) { prefs.edit().putString("tasks", tasks.toString()).apply(); refresh(); }
     private void showTasks() {
         if(todayForeground&&reuseApplet("tasks"))return;
-        // Replacing an edited list must not expose its stale JSON snapshot on Back.
-        if (currentDialog != null && currentDialog.spec.title.equals("작업")) currentDialog.dismiss();
-        JSONArray saved = readTasks(); String[] labels = new String[saved.length()]; boolean[] checked = new boolean[saved.length()];
-        for (int i = 0; i < saved.length(); i++) { JSONObject item=saved.optJSONObject(i); labels[i] = item.optString("title") + (!item.optString("due").isEmpty()?"\n"+item.optString("due"):"") + (!item.optString("category").isEmpty()?" · "+item.optString("category"):"") + (item.optInt("priority")!=0?" · "+priorityName(item.optInt("priority")):""); checked[i] = saved.optJSONObject(i).optBoolean("done"); }
-        UiDialog.Builder builder = new UiDialog.Builder(this).setTitle("작업").setApplet("tasks").setMultiChoiceItems(labels, checked, (d, which, done) -> {
-            try { JSONArray latest=TaskReminders.latest(prefs,saved);latest.getJSONObject(which).put("done",done);saveTasks(latest);saved.getJSONObject(which).put("done",done); } catch (JSONException invalid) { toast("작업을 저장하지 못했습니다.");showTasks(); }
-        }).setLongClick((d,w)->editTask(w)).setPositiveButton("새 작업", (d, which) -> addTask()).setNeutralButton("완료된 작업 삭제", (d, which) -> {
-            try{JSONArray latest=TaskReminders.latest(prefs,saved),keep=new JSONArray();for(int i=0;i<latest.length();i++)if(!latest.getJSONObject(i).optBoolean("done"))keep.put(latest.getJSONObject(i));saveTasks(keep);}catch(JSONException invalid){toast("작업을 저장하지 못했습니다.");}showTasks();
-        }).setNegativeButton("닫기", null);
-        show(builder.create());
+        if(openAppletTarget("tasks"))return;
+        // Replacing an edited list must not expose its stale snapshot on Back.
+        if(currentDialog!=null&&currentDialog.spec.view instanceof me.ancal.wmdroid.sdk.WmTasksView)currentDialog.dismiss();
+        me.ancal.wmdroid.sdk.WmTasksView view=new me.ancal.wmdroid.sdk.WmTasksView(this,regular,bold,accent,new me.ancal.wmdroid.sdk.WmTasksView.Listener(){
+            public void toggle(me.ancal.wmdroid.sdk.WmTasksView.Entry entry,boolean done){changeTask(entry.index,task->task.put("done",done));}
+            public void open(me.ancal.wmdroid.sdk.WmTasksView.Entry entry){editTask(entry.index);}
+            public void add(String subject){changeTask(-1,task->task.put("title",subject));}
+            public void hold(me.ancal.wmdroid.sdk.WmTasksView.Entry entry,View anchor,int x,int y){taskHoldMenu(entry,anchor,x,y);}
+        });me.ancal.wmdroid.sdk.WmControls.localizeTree(view,UiLanguage.language(this));renderTasks(view);
+        show(dialog("작업",view).setApplet("tasks").setCommands("새로 만들기",this::addTask,"메뉴",()->tasksMenu(view)).setCommandMenus(false,true).create());
+    }
+    private interface TaskChange{void apply(JSONObject task)throws JSONException;}
+    /** index<0 appends a new task (entry bar). */
+    private void changeTask(int index,TaskChange change){
+        try{JSONArray latest=TaskReminders.latest(prefs,readTasks());JSONObject task=index<0?new JSONObject().put("priority",0):latest.getJSONObject(index);change.apply(task);if(index<0)latest.put(task);saveTasks(latest);}
+        catch(JSONException invalid){warn("작업을 저장하지 못했습니다.");}
+        for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof me.ancal.wmdroid.sdk.WmTasksView)renderTasks((me.ancal.wmdroid.sdk.WmTasksView)d.spec.view);
+    }
+    private void renderTasks(me.ancal.wmdroid.sdk.WmTasksView view){
+        JSONArray all=readTasks();String filter=prefs.getString("task_filter","");int sort=prefs.getInt("task_sort",0);String today=java.time.LocalDate.now().toString();
+        java.util.List<JSONObject> items=new java.util.ArrayList<>();java.util.List<Integer> order=new java.util.ArrayList<>();
+        for(int i=0;i<all.length();i++){JSONObject t=all.optJSONObject(i);boolean done=t.optBoolean("done");String category=t.optString("category");
+            if(filter.equals("!active")&&done||filter.equals("!done")&&!done||filter.equals("!none")&&!category.trim().isEmpty()||!filter.isEmpty()&&!filter.startsWith("!")&&!taskHasCategory(category,filter))continue;
+            items.add(t);order.add(i);}
+        java.text.Collator collator=java.text.Collator.getInstance(UiLanguage.locale(this));collator.setStrength(java.text.Collator.SECONDARY);
+        Integer[] index=new Integer[items.size()];for(int i=0;i<index.length;i++)index[i]=i;
+        // outres menu51 sort keys: status, priority, subject, start, due; empty dates last.
+        java.util.Arrays.sort(index,(a,b)->{JSONObject x=items.get(a),y=items.get(b);int c;
+            switch(sort){case 1:c=Integer.compare(y.optInt("priority"),x.optInt("priority"));break;
+                case 3:case 4:{String k=sort==3?"start":"due",p=x.optString(k),q=y.optString(k);c=p.isEmpty()!=q.isEmpty()?(p.isEmpty()?1:-1):p.compareTo(q);break;}
+                case 2:c=0;break;default:c=Boolean.compare(x.optBoolean("done"),y.optBoolean("done"));}
+            return c!=0?c:collator.compare(x.optString("title"),y.optString("title"));});
+        me.ancal.wmdroid.sdk.WmTasksView.Entry[] entries=new me.ancal.wmdroid.sdk.WmTasksView.Entry[index.length];
+        for(int i=0;i<index.length;i++){JSONObject t=items.get(index[i]);String due=t.optString("due");
+            entries[i]=new me.ancal.wmdroid.sdk.WmTasksView.Entry(order.get(index[i]),t.optString("title"),t.optInt("priority"),t.optBoolean("done"),me.ancal.wmdroid.sdk.WmTasksView.shortDate(UiLanguage.locale(this),due),!due.isEmpty()&&due.compareTo(today)<0);}
+        view.setOptions(prefs.getBoolean("task_show_dates",false),prefs.getBoolean("task_entry_bar",false));view.setEntries(entries);
+    }
+    private void tasksMenu(me.ancal.wmdroid.sdk.WmTasksView view){
+        me.ancal.wmdroid.sdk.WmTasksView.Entry selected=view.selected();int sort=prefs.getInt("task_sort",0);String filter=prefs.getString("task_filter","");
+        String[] sorts={"상태","우선 순위","제목","시작 날짜","기한"};me.ancal.wmdroid.sdk.WmMenuItem[] sortItems=new me.ancal.wmdroid.sdk.WmMenuItem[sorts.length];
+        for(int i=0;i<sorts.length;i++)sortItems[i]=me.ancal.wmdroid.sdk.WmMenuItem.checked(10+i,ui(sorts[i]),sort==i);
+        String[] categories;try{categories=taskCategoryNames(readTasks());}catch(IllegalArgumentException invalid){categories=new String[0];}
+        String[] keys={"","!none","!active","!done"},labels={"모든 작업","범주 없음","실행 중인 작업","완료된 작업"};
+        java.util.List<me.ancal.wmdroid.sdk.WmMenuItem> filters=new java.util.ArrayList<>();
+        for(int i=0;i<keys.length;i++)filters.add(me.ancal.wmdroid.sdk.WmMenuItem.checked(20+i,ui(labels[i]),filter.equals(keys[i])));
+        if(categories.length>0)filters.add(me.ancal.wmdroid.sdk.WmMenuItem.separator());
+        for(int i=0;i<categories.length;i++)filters.add(me.ancal.wmdroid.sdk.WmMenuItem.checked(30+i,categories[i],filter.equals(categories[i])));
+        final String[] names=categories;
+        commandMenu(true,new me.ancal.wmdroid.sdk.WmMenuItem[]{
+            me.ancal.wmdroid.sdk.WmMenuItem.command(1,ui("새 작업")),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("작업 삭제")).withEnabled(selected!=null),
+            me.ancal.wmdroid.sdk.WmMenuItem.separator(),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(3,ui("옵션...")),
+            me.ancal.wmdroid.sdk.WmMenuItem.submenu(ui("정렬 기준"),sortItems),
+            me.ancal.wmdroid.sdk.WmMenuItem.submenu(ui("필터"),filters.toArray(new me.ancal.wmdroid.sdk.WmMenuItem[0]))
+        },id->{
+            if(id==1)addTask();
+            else if(id==2&&selected!=null)show(dialog("작업",null).setAuthoredMessage("작업이 영구적으로 삭제됩니다. 계속하시겠습니까?").setPositiveButton("예",(d,w)->deleteTask(selected.index)).setNegativeButton("아니요",null).create());
+            else if(id==3)tasksAppOptions();
+            else if(id>=10&&id<15){prefs.edit().putInt("task_sort",id-10).apply();renderTasks(view);}
+            else if(id>=20&&id<24){prefs.edit().putString("task_filter",keys[id-20]).apply();renderTasks(view);}
+            else if(id>=30&&id-30<names.length){prefs.edit().putString("task_filter",names[id-30]).apply();renderTasks(view);}
+        });
+    }
+    /** outres menu 56: tap-and-hold on a task row. Beam maps to Android share. */
+    private void taskHoldMenu(me.ancal.wmdroid.sdk.WmTasksView.Entry entry,View anchor,int x,int y){
+        if(currentDialog==null)return;closeStart();int p=Integer.signum(entry.priority);
+        startMenu=new me.ancal.wmdroid.sdk.WmCommandMenu(this,anchor,x,y,regular,new me.ancal.wmdroid.sdk.WmMenuItem[]{
+            me.ancal.wmdroid.sdk.WmMenuItem.command(1,ui("복사본 만들기")),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("작업 삭제")),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(3,ui("작업 무선 송수신...")),
+            me.ancal.wmdroid.sdk.WmMenuItem.separator(),
+            me.ancal.wmdroid.sdk.WmMenuItem.checked(4,ui("높음"),p>0),
+            me.ancal.wmdroid.sdk.WmMenuItem.checked(5,ui("보통"),p==0),
+            me.ancal.wmdroid.sdk.WmMenuItem.checked(6,ui("낮음"),p<0)},ui(" 선택됨"),LauncherTheme.selection(this,prefs.getBoolean("rose",false)),id->{
+            if(id==1)copyTask(entry.index);
+            else if(id==2)show(dialog("작업",null).setAuthoredMessage("작업이 영구적으로 삭제됩니다. 계속하시겠습니까?").setPositiveButton("예",(d,w)->deleteTask(entry.index)).setNegativeButton("아니요",null).create());
+            else if(id==3)startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,entry.title),null));
+            else if(id>=4&&id<=6){int priority=5-id;changeTask(entry.index,task->task.put("priority",priority));}
+        },()->startMenu=null);
+        screen.addView(startMenu,new FrameLayout.LayoutParams(-1,-1));if(pointer!=null)pointer.bringToFront();
+    }
+    private void copyTask(int index){
+        try{JSONArray latest=TaskReminders.latest(prefs,readTasks());latest.put(new JSONObject(latest.getJSONObject(index).toString()));saveTasks(latest);}catch(JSONException invalid){warn("작업을 저장하지 못했습니다.");}
+        for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof me.ancal.wmdroid.sdk.WmTasksView)renderTasks((me.ancal.wmdroid.sdk.WmTasksView)d.spec.view);
+    }
+    private void deleteTask(int index){
+        try{JSONArray latest=TaskReminders.latest(prefs,readTasks()),keep=new JSONArray();for(int i=0;i<latest.length();i++)if(i!=index)keep.put(latest.getJSONObject(i));saveTasks(keep);}catch(JSONException invalid){warn("작업을 저장하지 못했습니다.");}
+        for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof me.ancal.wmdroid.sdk.WmTasksView)renderTasks((me.ancal.wmdroid.sdk.WmTasksView)d.spec.view);
+    }
+    /** outres dialog 20009: 24020 reminders for new items (editor default), 24031/24032 display options. */
+    private void tasksAppOptions(){
+        LinearLayout panel=column();panel.setPadding(8,8,8,0);String[] keys={"task_reminder_new","task_show_dates","task_entry_bar"},labels={"새 항목에 대해 미리 알림 설정","시작 날짜와 기한 표시","작업 표시 입력줄"};
+        for(int i=0;i<keys.length;i++){final String key=keys[i];android.widget.CheckBox check=new android.widget.CheckBox(this);ClassicUi.check(check,regular);ClassicUi.entry(check,prefs.getBoolean("rose",false));me.ancal.wmdroid.sdk.WmControls.bindText(check,UiLanguage.language(this),labels[i]);check.setTypeface(regular);check.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24);check.setChecked(prefs.getBoolean(key,false));
+            check.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean(key,on).apply();for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof me.ancal.wmdroid.sdk.WmTasksView)renderTasks((me.ancal.wmdroid.sdk.WmTasksView)d.spec.view);});panel.addView(check);}
+        show(dialog("작업",panel).setPropertySheet(null).create());
     }
     private void addTask() { editTask(-1); }
     private void editTask(int index) {
         JSONArray saved=readTasks(); JSONObject old=index>=0?saved.optJSONObject(index):new JSONObject();
         final me.ancal.wmdroid.sdk.WmTaskEditor form;
-        try {form=new me.ancal.wmdroid.sdk.WmTaskEditor(this,regular,UiLanguage.locale(this),new me.ancal.wmdroid.sdk.WmTaskEditor.Value(old.optString("title"),old.optInt("priority"),old.optBoolean("done"),me.ancal.wmdroid.sdk.WmDateField.parseValue(old.optString("start")),me.ancal.wmdroid.sdk.WmDateField.parseValue(old.optString("due")),old.optString("category"),old.optInt("sensitivity"),old.optString("notes"),readTaskReminder(old)),accent,LauncherTheme.color(this,0xffc9e7e9,prefs.getBoolean("rose",false)));}
-        catch(IllegalArgumentException invalid){toast("작업의 날짜 또는 상태가 올바르지 않습니다.");return;}
-        final String[][] categoryNames;try{categoryNames=new String[][]{taskCategoryNames(saved)};}catch(IllegalArgumentException invalid){toast("작업 범주를 읽을 수 없습니다.");return;}
+        try {form=new me.ancal.wmdroid.sdk.WmTaskEditor(this,regular,UiLanguage.locale(this),new me.ancal.wmdroid.sdk.WmTaskEditor.Value(old.optString("title"),old.optInt("priority"),old.optBoolean("done"),me.ancal.wmdroid.sdk.WmDateField.parseValue(old.optString("start")),me.ancal.wmdroid.sdk.WmDateField.parseValue(old.optString("due")),old.optString("category"),old.optInt("sensitivity"),old.optString("notes"),index<0&&prefs.getBoolean("task_reminder_new",false)?newTaskReminder():readTaskReminder(old)),accent,LauncherTheme.color(this,0xffc9e7e9,prefs.getBoolean("rose",false)));}
+        catch(IllegalArgumentException invalid){warn("작업의 날짜 또는 상태가 올바르지 않습니다.");return;}
+        final String[][] categoryNames;try{categoryNames=new String[][]{taskCategoryNames(saved)};}catch(IllegalArgumentException invalid){warn("작업 범주를 읽을 수 없습니다.");return;}
         form.setOnCategoriesOpen(()->taskCategories(form,categoryNames));
         UiDialog.Builder builder=dialog(index<0?"새 작업":"작업 편집",form).setPositiveButton("확인",null).setNegativeButton("취소",null);
-        if(index>=0)builder.setNeutralButton("작업 삭제",(d,w)->{try{JSONArray latest=TaskReminders.latest(prefs,saved),keep=new JSONArray();for(int i=0;i<latest.length();i++)if(i!=index)keep.put(latest.getJSONObject(i));saveTasks(keep);}catch(JSONException invalid){toast("작업을 저장하지 못했습니다.");}showTasks();});
+        if(index>=0)builder.setNeutralButton("작업 삭제",(d,w)->{try{JSONArray latest=TaskReminders.latest(prefs,saved),keep=new JSONArray();for(int i=0;i<latest.length();i++)if(i!=index)keep.put(latest.getJSONObject(i));saveTasks(keep);}catch(JSONException invalid){warn("작업을 저장하지 못했습니다.");}showTasks();});
         UiDialog dialog=builder.create();show(dialog);
         dialog.getButton(UiDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            form.closePopup();me.ancal.wmdroid.sdk.WmTaskEditor.Value draft;try{draft=form.value();}catch(IllegalArgumentException invalid){toast("작업을 저장하지 못했습니다.");return;}String name=draft.subject.trim();if(name.isEmpty()){toast("작업 이름을 입력하세요");return;}
-            try { JSONArray latest=TaskReminders.latest(prefs,saved);JSONObject target=index<0?new JSONObject():latest.getJSONObject(index);target.put("title",name).put("start",me.ancal.wmdroid.sdk.WmDateField.formatValue(draft.start)).put("due",me.ancal.wmdroid.sdk.WmDateField.formatValue(draft.due)).put("category",draft.categories).put("priority",draft.priority).put("done",draft.completed).put("sensitivity",draft.sensitivity).put("notes",draft.notes);TaskReminders.write(target,draft.reminder);if(index<0)latest.put(target);prefs.edit().putString("task_categories",new JSONArray(java.util.Arrays.asList(categoryNames[0])).toString()).putString("tasks",latest.toString()).apply();refresh();dialog.dismiss();showTasks();if(draft.reminder!=null&&!TaskReminders.allowed(this))toast("작업 알림을 받으려면 작업 옵션에서 알림을 허용하세요."); } catch(JSONException invalid){toast("작업을 저장하지 못했습니다.");}
+            form.closePopup();me.ancal.wmdroid.sdk.WmTaskEditor.Value draft;try{draft=form.value();}catch(IllegalArgumentException invalid){warn("작업을 저장하지 못했습니다.");return;}String name=draft.subject.trim();if(name.isEmpty()){warn("작업 이름을 입력하세요");return;}
+            try { JSONArray latest=TaskReminders.latest(prefs,saved);JSONObject target=index<0?new JSONObject():latest.getJSONObject(index);target.put("title",name).put("start",me.ancal.wmdroid.sdk.WmDateField.formatValue(draft.start)).put("due",me.ancal.wmdroid.sdk.WmDateField.formatValue(draft.due)).put("category",draft.categories).put("priority",draft.priority).put("done",draft.completed).put("sensitivity",draft.sensitivity).put("notes",draft.notes);TaskReminders.write(target,draft.reminder);if(index<0)latest.put(target);prefs.edit().putString("task_categories",new JSONArray(java.util.Arrays.asList(categoryNames[0])).toString()).putString("tasks",latest.toString()).apply();refresh();dialog.dismiss();showTasks();if(draft.reminder!=null&&!TaskReminders.allowed(this))warn("작업 알림을 받으려면 작업 옵션에서 알림을 허용하세요."); } catch(JSONException invalid){warn("작업을 저장하지 못했습니다.");}
         });
     }
     private boolean taskHasCategory(String selected,String name){try{return me.ancal.wmdroid.sdk.WmCategoryPicker.contains(selected,name,UiLanguage.locale(this));}catch(IllegalArgumentException invalid){return false;}}
@@ -917,6 +1013,8 @@ public final class TodayActivity extends Activity {
     }
 
     private me.ancal.wmdroid.sdk.WmDateTimeField.Value readTaskReminder(JSONObject task){return TaskReminders.read(task);}
+    /** Same default the editor uses when Reminder is switched on: today 08:00. */
+    private static me.ancal.wmdroid.sdk.WmDateTimeField.Value newTaskReminder(){java.time.LocalDate d=java.time.LocalDate.now();return new me.ancal.wmdroid.sdk.WmDateTimeField.Value(d.getYear(),d.getMonthValue(),d.getDayOfMonth(),8,0);}
     private String priorityName(int value) {return ui(value>0?"높음":value<0?"낮음":"보통");}
     private void taskOptions() {
         int flags=prefs.getInt("task_flags",1);boolean[] checked={(flags&1)!=0,(flags&2)!=0,(flags&4)!=0}; EditText category=input("모든 작업 (빈 값) 또는 분류",prefs.getString("task_category",""));
@@ -949,7 +1047,7 @@ public final class TodayActivity extends Activity {
         if(openAppletTarget("media"))return;
         for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof me.ancal.wmdroid.sdk.WmMediaView){while(currentDialog!=d)if(!currentDialog.dismiss())return;return;}
         final me.ancal.wmdroid.sdk.WmMediaView view=new me.ancal.wmdroid.sdk.WmMediaView(this,regular,bold);
-        final MediaLibraryPage library=new MediaLibraryPage(this,view,worker,handler,this::toast);mediaLibrary=library;
+        final MediaLibraryPage library=new MediaLibraryPage(this,view,worker,handler,this::warn);mediaLibrary=library;
         final UiDialog[] owner=new UiDialog[1];owner[0]=dialog("Windows Media",view).setApplet("media").setCloseValidator(()->!view.back()).setCommands("지금 재생",()->{if(view.isPropertiesVisible())view.back();else if(view.isLibraryVisible())library.open();else if(view.isPlaylistVisible())view.playSelection();else view.showPlaylist(true);},"메뉴",()->mediaCommands(view)).setCommandMenus(false,true).create();
         view.setListener(player->{boolean ok=player.isPropertiesVisible()||player.isPlaylistVisible()||player.isLibraryVisible();String caption=player.isPropertiesVisible()?"확인":ok?"재생":"지금 재생";if(owner[0].spec.closeIsOk!=ok||!caption.equals(owner[0].spec.leftCaption)){owner[0].spec.closeIsOk=ok;owner[0].spec.leftCaption=caption;owner[0].restyle();}});
         view.setPlaylistCommandListener(id->{if(id==30009)library.show();else if(id==20001)library.open();else if(id==-1)library.back();else if(id==-2)commandMenu(true,new String[]{ui("라이브러리")},-1,n->library.show());else if(id==30006)mediaSavePlaylist(view);else if(id==30010)mediaProperties(view,true);else if(id==0)mediaCommands(view);});
@@ -959,21 +1057,21 @@ public final class TodayActivity extends Activity {
         mediaPicker=view;mediaPickerAppend=view.isPlaylistVisible();Intent picker=new Intent(Build.VERSION.SDK_INT>=19?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if(Build.VERSION.SDK_INT>=18)picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         if(Build.VERSION.SDK_INT>=19)picker.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION).putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
-        try{startActivityForResult(picker,103);overridePendingTransition(0,0);}catch(RuntimeException absent){mediaPicker=null;toast("파일 선택기를 열 수 없습니다.");}
+        try{startActivityForResult(picker,103);overridePendingTransition(0,0);}catch(RuntimeException absent){mediaPicker=null;warn("파일 선택기를 열 수 없습니다.");}
     }
     private void mediaPickerResult(me.ancal.wmdroid.sdk.WmMediaView target,Intent data,boolean append){mediaPickerResult(target,data,append,this);}
     private void mediaPickerResult(me.ancal.wmdroid.sdk.WmMediaView target,Intent data,boolean append,android.content.Context libraryContext){
         java.util.ArrayList<Uri> uris=new java.util.ArrayList<>();android.content.ClipData clip=Build.VERSION.SDK_INT>=16?data.getClipData():null;if(clip!=null){for(int n=0;n<clip.getItemCount();n++)uris.add(clip.getItemAt(n).getUri());}else if(data.getData()!=null)uris.add(data.getData());if(uris.isEmpty())return;
         // Validate every URI before permissions, provider queries or queue mutation.
-        try{for(Uri uri:uris)new me.ancal.wmdroid.sdk.WmMediaQueue.Entry(uri,"");}catch(IllegalArgumentException invalid){toast("미디어를 열 수 없습니다.");return;}
+        try{for(Uri uri:uris)new me.ancal.wmdroid.sdk.WmMediaQueue.Entry(uri,"");}catch(IllegalArgumentException invalid){warn("미디어를 열 수 없습니다.");return;}
         worker.execute(()->{
             final me.ancal.wmdroid.sdk.WmMediaQueue.Entry[] entries=new me.ancal.wmdroid.sdk.WmMediaQueue.Entry[uris.size()];boolean temporary=false;
             try{for(int n=0;n<uris.size();n++){Uri selected=uris.get(n);String name=selected.getLastPathSegment();try(android.database.Cursor cursor=getContentResolver().query(selected,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0))name=cursor.getString(0);}catch(RuntimeException unavailable){}
                 if(Build.VERSION.SDK_INT>=19&&"content".equals(selected.getScheme())){try{if((data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)==0)throw new SecurityException("Temporary grant");getContentResolver().takePersistableUriPermission(selected,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(RuntimeException denied){temporary=true;}}else temporary=true;
                 entries[n]=new me.ancal.wmdroid.sdk.WmMediaQueue.Entry(selected,name);
-            }}catch(RuntimeException invalid){handler.post(()->toast("미디어를 열 수 없습니다."));return;}
-            final boolean transientGrant=temporary;handler.post(()->{if(destroyed||target.state()==me.ancal.wmdroid.sdk.WmMediaView.State.CLOSED)return;if(append){boolean empty=target.playlist().length==0;target.enqueue(entries);if(empty)target.playIndex(0);}else {target.setPlaylist(entries,0,true);target.showLibrary(false);}if(transientGrant)toast("일부 파일은 다시 열 때 선택 권한이 필요할 수 있습니다.");});
-            try(MediaPlaylistStore store=new MediaPlaylistStore(libraryContext)){store.remember(libraryContext,entries);}catch(RuntimeException unavailable){handler.post(()->toast("라이브러리를 갱신할 수 없습니다."));}
+            }}catch(RuntimeException invalid){handler.post(()->warn("미디어를 열 수 없습니다."));return;}
+            final boolean transientGrant=temporary;handler.post(()->{if(destroyed||target.state()==me.ancal.wmdroid.sdk.WmMediaView.State.CLOSED)return;if(append){boolean empty=target.playlist().length==0;target.enqueue(entries);if(empty)target.playIndex(0);}else {target.setPlaylist(entries,0,true);target.showLibrary(false);}if(transientGrant)warn("일부 파일은 다시 열 때 선택 권한이 필요할 수 있습니다.");});
+            try(MediaPlaylistStore store=new MediaPlaylistStore(libraryContext)){store.remember(libraryContext,entries);}catch(RuntimeException unavailable){handler.post(()->warn("라이브러리를 갱신할 수 없습니다."));}
         });
     }
     private void mediaSavePlaylist(me.ancal.wmdroid.sdk.WmMediaView view){
@@ -982,7 +1080,7 @@ public final class TodayActivity extends Activity {
         final me.ancal.wmdroid.sdk.WmInputDialog[] owner=new me.ancal.wmdroid.sdk.WmInputDialog[1];
         owner[0]=new me.ancal.wmdroid.sdk.WmInputDialog(this,regular,bold,"재생 목록 이름 입력:",accent,128,value->{
             owner[0].setBusy(true);worker.execute(()->{Exception failure=null;try(MediaPlaylistStore store=new MediaPlaylistStore(this)){store.save(value,entries);}catch(Exception error){failure=error;}final Exception error=failure;
-                handler.post(()->{if(destroyed||owner[0].isClosed())return;owner[0].setBusy(false);if(error==null)owner[0].dismiss();else toast(error instanceof android.database.sqlite.SQLiteConstraintException?"같은 이름의 재생 목록이 있습니다.":"재생 목록을 저장할 수 없습니다.");});});
+                handler.post(()->{if(destroyed||owner[0].isClosed())return;owner[0].setBusy(false);if(error==null)owner[0].dismiss();else warn(error instanceof android.database.sqlite.SQLiteConstraintException?"같은 이름의 재생 목록이 있습니다.":"재생 목록을 저장할 수 없습니다.");});});
         });
         final UiDialog host=currentDialog;
         host.footer.setVisibility(View.GONE);
@@ -1049,8 +1147,8 @@ public final class TodayActivity extends Activity {
             if(browser.isLoading()){recorded[0]="";return;}final String url=browser.url(),title=browser.pageTitle();
             if(!browserWebAddress(url))return;
             String signature=url+"\n"+title;if(signature.equals(recorded[0]))return;recorded[0]=signature;
-            worker.execute(()->{try(BrowserStore store=new BrowserStore(TodayActivity.this)){store.visit(title,url);}catch(RuntimeException failure){handler.post(()->{if(!destroyed){if(signature.equals(recorded[0]))recorded[0]="";toast("열어 본 페이지 목록을 저장하지 못했습니다.");}});}});
-        }public void invalidAddress(String address){toast("올바른 웹 주소를 입력하십시오.");}});
+            worker.execute(()->{try(BrowserStore store=new BrowserStore(TodayActivity.this)){store.visit(title,url);}catch(RuntimeException failure){handler.post(()->{if(!destroyed){if(signature.equals(recorded[0]))recorded[0]="";warn("열어 본 페이지 목록을 저장하지 못했습니다.");}});}});
+        }public void invalidAddress(String address){warn("올바른 웹 주소를 입력하십시오.");}});
         show(owner[0]);view.navigate("about:blank");
     }
     private static boolean browserWebAddress(String url){return url.regionMatches(true,0,"http://",0,7)||url.regionMatches(true,0,"https://",0,8);}
@@ -1087,20 +1185,20 @@ public final class TodayActivity extends Activity {
                 final boolean[] saving={false};final UiDialog[] owner={null};
                 owner[0]=dialog(editing==null?"즐겨찾기 추가":"즐겨찾기 편집",form).setCloseValidator(()->!saving[0]).setCommands(editing==null?"추가":"확인",()->{
                     if(saving[0])return;final String title=name.getText().toString().trim(),address;final int index=form.locationField().selectedIndex();final long folder=index==0?0:folders.get(index-1).id;
-                    try{address=me.ancal.wmdroid.sdk.WmBrowserView.normalizeAddress(url.getText().toString());if("about:blank".equals(address))throw new IllegalArgumentException();}catch(IllegalArgumentException invalid){toast("올바른 웹 주소를 입력하십시오.");url.requestFocus();return;}
+                    try{address=me.ancal.wmdroid.sdk.WmBrowserView.normalizeAddress(url.getText().toString());if("about:blank".equals(address))throw new IllegalArgumentException();}catch(IllegalArgumentException invalid){warn("올바른 웹 주소를 입력하십시오.");url.requestFocus();return;}
                     saving[0]=true;owner[0].positive.setEnabled(false);name.setEnabled(false);url.setEnabled(false);form.locationField().setEnabled(false);
                     worker.execute(()->{try(BrowserStore changes=new BrowserStore(this)){if(editing==null)changes.add(title,address,folder);else changes.updateFavorite(editing.id,title,address,folder);handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(name.length()>0);name.setEnabled(true);url.setEnabled(true);form.locationField().setEnabled(true);if(currentDialog==owner[0]){owner[0].dismiss();if(saved!=null)saved.run();}});}
-                        catch(RuntimeException failure){handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(name.length()>0);name.setEnabled(true);url.setEnabled(true);form.locationField().setEnabled(true);toast("즐겨찾기를 저장하지 못했습니다.");});}});
+                        catch(RuntimeException failure){handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(name.length()>0);name.setEnabled(true);url.setEnabled(true);form.locationField().setEnabled(true);warn("즐겨찾기를 저장하지 못했습니다.");});}});
                 },"취소",()->owner[0].dismiss()).setOnLanguageChanged(()->form.locationField().setChoices(browserFolderNames(folders),form.locationField().selectedIndex())).create();show(owner[0]);browserNameCommand(owner[0],name,saving);if(editing!=null){name.requestFocus();name.selectAll();}
             });
-        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)toast("브라우저 항목을 읽을 수 없습니다.");});}});
+        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)warn("브라우저 항목을 읽을 수 없습니다.");});}});
     }
     private void browserNewFolder(long parent,Runnable saved){browserFolderForm(parent,0,"",saved);}
     private void browserFolderForm(long parent,long editing,String draft,Runnable saved){
         me.ancal.wmdroid.sdk.WmBrowserFolderForm form=new me.ancal.wmdroid.sdk.WmBrowserFolderForm(this,regular,draft);final boolean[] saving={false};final UiDialog[] owner={null};
         owner[0]=dialog(editing==0?"새 폴더":"폴더 편집",form).setCloseValidator(()->!saving[0]).setCommands(editing==0?"추가":"확인",()->{
-            if(saving[0])return;String title=form.nameField().getText().toString().trim();if(!me.ancal.wmdroid.sdk.WmDocumentProperties.validName(title)){toast("올바른 이름을 입력하세요(최대 128자).");form.nameField().requestFocus();return;}
-            saving[0]=true;owner[0].positive.setEnabled(false);form.nameField().setEnabled(false);worker.execute(()->{try(BrowserStore store=new BrowserStore(this)){if(editing==0)store.createFolder(parent,title);else store.renameFolder(editing,title);handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(form.nameField().length()>0);form.nameField().setEnabled(true);if(currentDialog==owner[0]){owner[0].dismiss();saved.run();}});}catch(RuntimeException failure){handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(form.nameField().length()>0);form.nameField().setEnabled(true);toast("즐겨찾기를 저장하지 못했습니다.");});}});
+            if(saving[0])return;String title=form.nameField().getText().toString().trim();if(!me.ancal.wmdroid.sdk.WmDocumentProperties.validName(title)){warn("올바른 이름을 입력하세요(최대 128자).");form.nameField().requestFocus();return;}
+            saving[0]=true;owner[0].positive.setEnabled(false);form.nameField().setEnabled(false);worker.execute(()->{try(BrowserStore store=new BrowserStore(this)){if(editing==0)store.createFolder(parent,title);else store.renameFolder(editing,title);handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(form.nameField().length()>0);form.nameField().setEnabled(true);if(currentDialog==owner[0]){owner[0].dismiss();saved.run();}});}catch(RuntimeException failure){handler.post(()->{if(destroyed)return;saving[0]=false;owner[0].positive.setEnabled(form.nameField().length()>0);form.nameField().setEnabled(true);warn("즐겨찾기를 저장하지 못했습니다.");});}});
         },"취소",()->owner[0].dismiss()).create();show(owner[0]);browserNameCommand(owner[0],form.nameField(),saving);form.nameField().requestFocus();if(editing!=0)form.nameField().selectAll();
     }
     private void browserFavorites(me.ancal.wmdroid.sdk.WmBrowserView browser,long folder){
@@ -1124,12 +1222,12 @@ public final class TodayActivity extends Activity {
                         else{long key=Long.parseLong(selected.key.substring(9));for(BrowserStore.Entry entry:favorites)if(entry.id==key){browserFavoriteForm(browser,folder,entry,refresh);break;}}
                     }else if(id==313&&selected!=null){
                         final me.ancal.wmdroid.sdk.WmMessageBox[] confirm={null};confirm[0]=me.ancal.wmdroid.sdk.WmMessageBox.confirm(this,regular,UiLanguage.locale(this),"즐겨찾기 삭제",selected.folder?"폴더와 폴더에 포함된 즐겨찾기가 영구적으로 삭제됩니다. 계속하시겠습니까?":"즐겨찾기가 영구적으로 삭제됩니다. 계속하시겠습니까?",accent,true,me.ancal.wmdroid.sdk.WmMessageBox.Icon.QUESTION,answer->{view.removeView(confirm[0]);if(answer!=0){view.setEnabled(true);owner[0].positive.setEnabled(true);owner[0].negative.setEnabled(true);return;}
-                            worker.execute(()->{try(BrowserStore changes=new BrowserStore(this)){if(selected.folder)changes.deleteFolder(Long.parseLong(selected.key.substring(7)));else changes.delete(Long.parseLong(selected.key.substring(9)));handler.post(()->{if(!destroyed&&currentDialog==owner[0]){view.setEnabled(true);refresh.run();}});}catch(RuntimeException failure){handler.post(()->{if(!destroyed){view.setEnabled(true);owner[0].positive.setEnabled(true);owner[0].negative.setEnabled(true);toast("즐겨찾기를 삭제하지 못했습니다.");}});}});
+                            worker.execute(()->{try(BrowserStore changes=new BrowserStore(this)){if(selected.folder)changes.deleteFolder(Long.parseLong(selected.key.substring(7)));else changes.delete(Long.parseLong(selected.key.substring(9)));handler.post(()->{if(!destroyed&&currentDialog==owner[0]){view.setEnabled(true);refresh.run();}});}catch(RuntimeException failure){handler.post(()->{if(!destroyed){view.setEnabled(true);owner[0].positive.setEnabled(true);owner[0].negative.setEnabled(true);warn("즐겨찾기를 삭제하지 못했습니다.");}});}});
                         });confirm[0].onWmRestyle(regular,bold,accent,0);view.setEnabled(false);owner[0].positive.setEnabled(false);owner[0].negative.setEnabled(false);view.addView(confirm[0],new FrameLayout.LayoutParams(-1,-1));
                     }});
                 }).setCloseValidator(view::isEnabled).setOnLanguageChanged(()->{if(folder!=0){owner[0].spec.title=ui("즐겨찾기")+" - "+currentName;((me.ancal.wmdroid.sdk.WmTitleBar)owner[0].title).caption.setText(owner[0].spec.title);}}).setCommandMenus(false,true).create();show(owner[0]);
             });
-        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)toast("브라우저 항목을 읽을 수 없습니다.");});}});
+        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)warn("브라우저 항목을 읽을 수 없습니다.");});}});
     }
     private void browserRecords(me.ancal.wmdroid.sdk.WmBrowserView browser,boolean history){
         if(!history){browserFavorites(browser,0);return;}
@@ -1143,15 +1241,16 @@ public final class TodayActivity extends Activity {
                 if(!entries.isEmpty())builder.setCommands("삭제",()->{
                     if(currentDialog==origin||!currentDialog.dismiss())return;
                     show(dialog("열어 본 페이지 목록",null).setAuthoredMessage("열어 본 페이지 목록을 모두 삭제하시겠습니까?").setPositiveButton("예",(dialog,index)->{
-                        worker.execute(()->{try(BrowserStore changes=new BrowserStore(this)){changes.clearHistory();handler.post(()->{if(!destroyed&&currentDialog==origin)browserRecords(browser,true);});}catch(RuntimeException failure){handler.post(()->{if(!destroyed)toast("열어 본 페이지 목록을 삭제하지 못했습니다.");});}});
+                        worker.execute(()->{try(BrowserStore changes=new BrowserStore(this)){changes.clearHistory();handler.post(()->{if(!destroyed&&currentDialog==origin)browserRecords(browser,true);});}catch(RuntimeException failure){handler.post(()->{if(!destroyed)warn("열어 본 페이지 목록을 삭제하지 못했습니다.");});}});
                     }).setNegativeButton("아니요",null).create());
                 },"",null);
                 show(builder.create());
             });
-        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)toast("브라우저 항목을 읽을 수 없습니다.");});}});
+        }catch(RuntimeException failure){handler.post(()->{if(!destroyed&&currentDialog==origin)warn("브라우저 항목을 읽을 수 없습니다.");});}});
     }
     private void openNotes(Bundle restored){
         if(restored==null&&todayForeground&&reuseApplet("notes"))return;
+        if(restored==null&&openAppletTarget("notes"))return;
         for(UiDialog d=currentDialog;d!=null;d=d.previous)if(d.spec.view instanceof NotesPage){while(currentDialog!=d)if(!currentDialog.dismiss())return;return;}
         final UiDialog[] owner=new UiDialog[1];final NotesPage[] content=new NotesPage[1];
         NotesPage page=new NotesPage(this,regular,bold,accent,worker,()->{if(owner[0]!=null){owner[0].spec.closeIsOk=content[0].editing();owner[0].restyle();}});content[0]=page;page.client.setOnFolderListener(()->noteFolders(page));page.client.setOnActionListener((entry,command)->noteAction(page,entry,command));
@@ -1194,7 +1293,7 @@ public final class TodayActivity extends Activity {
             if(done[0])return true;if(page.busy())return false;
             String name=form.name();int first=0,last=name.length();while(first<last&&name.charAt(first)==' ')first++;while(last>first&&name.charAt(last-1)==' ')last--;String candidate=name.substring(first,last);
             String destination=folderIds[form.folderIndex()];if(candidate.equals(expected.title)&&destination.equals(expected.folder))return true;
-            if(!me.ancal.wmdroid.sdk.WmDocumentProperties.validName(candidate)){toast(ui("올바른 이름을 입력하세요(최대 128자)."));form.nameField().requestFocus();return false;}
+            if(!me.ancal.wmdroid.sdk.WmDocumentProperties.validName(candidate)){warn(ui("올바른 이름을 입력하세요(최대 128자)."));form.nameField().requestFocus();return false;}
             form.nameField().setEnabled(false);form.folderField().setEnabled(false);page.rename(expected,candidate,destination,()->{done[0]=true;owner[0].dismiss();},()->{form.nameField().setEnabled(true);form.folderField().setEnabled(folderIds.length>1);});return false;
         }).setOnLanguageChanged(()->{form.folderField().setChoices(page.folderNames(),form.folderIndex());form.locationField().setChoices(new String[]{ui("주 메모리")},0);}).create();
         notesPropertiesForm=form;notesPropertiesState=new Bundle();notesPropertiesState.putString("id",expected.id);notesPropertiesState.putString("title",expected.title);notesPropertiesState.putString("folder",expected.folder);notesPropertiesState.putStringArray("folder_ids",folderIds);notesPropertiesState.putLong("revision",expected.revision);notesPropertiesState.putLong("modified",expected.modified);notesPropertiesState.putLong("size",expected.size);
@@ -1223,6 +1322,7 @@ public final class TodayActivity extends Activity {
 
     private void openContacts(){
         if(todayForeground&&reuseApplet("contacts"))return;
+        if(openAppletTarget("contacts"))return;
         ContactsPage page=new ContactsPage(this,regular,bold,accent,worker,new me.ancal.wmdroid.sdk.WmContactsView.Listener(){
             public void selected(me.ancal.wmdroid.sdk.WmContactsView.Entry entry){}
             public void open(me.ancal.wmdroid.sdk.WmContactsView.Entry entry){openContactSummary(entry.key);}
@@ -1247,17 +1347,17 @@ public final class TodayActivity extends Activity {
     private int contactEditGeneration;
     private boolean contactSaving(){return !todayForeground&&currentDialog!=null&&currentDialog.spec.view instanceof ContactEditorPage&&((ContactEditorPage)currentDialog.spec.view).blocksOwnerCommands();}
     private void editContact(String key){
-        try{ContactsStore.uri(key);}catch(IllegalArgumentException invalid){toast("연락처를 읽을 수 없습니다.");return;}
-        if(DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED){pendingContactEditKey=key;pendingContactEditOrigin=currentDialog;DeviceApi.request(this,new String[]{Manifest.permission.READ_CONTACTS},14);toast("연락처 읽기 권한을 허용하세요.");return;}
+        try{ContactsStore.uri(key);}catch(IllegalArgumentException invalid){warn("연락처를 읽을 수 없습니다.");return;}
+        if(DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED){pendingContactEditKey=key;pendingContactEditOrigin=currentDialog;DeviceApi.request(this,new String[]{Manifest.permission.READ_CONTACTS},14);warn("연락처 읽기 권한을 허용하세요.");return;}
         final UiDialog origin=currentDialog;final int ticket=++contactEditGeneration;ContactEditStore store=new ContactEditStore(this);
         worker.execute(()->{try{ContactEditStore.Snapshot snapshot=store.snapshot(key);ArrayList<ContactEditStore.Account> accounts=new ArrayList<>();for(ContactEditStore.Account account:snapshot.accounts())if(!account.readOnly)accounts.add(account);
             handler.post(()->{if(destroyed||ticket!=contactEditGeneration||currentDialog!=origin)return;
-                if(accounts.isEmpty()){toast("쓰기 가능한 연락처 계정이 없습니다.");return;}
+                if(accounts.isEmpty()){warn("쓰기 가능한 연락처 계정이 없습니다.");return;}
                 if(accounts.size()==1){showContactEditor(store,snapshot,accounts.get(0).id);return;}
                 String[] labels=new String[accounts.size()];for(int i=0;i<labels.length;i++){ContactEditStore.Account account=accounts.get(i);labels[i]=(account.name==null?ui("장치"):account.name)+(account.type==null?"":" — "+account.type)+(account.dataSet==null?"":" / "+account.dataSet)+" ["+account.id+"]";}
                 show(dialog("연락처 계정",null).setItems(labels,(d,index)->showContactEditor(store,snapshot,accounts.get(index).id)).create());
             });
-        }catch(RuntimeException unavailable){handler.post(()->{if(!destroyed&&ticket==contactEditGeneration&&currentDialog==origin)toast("연락처를 읽을 수 없습니다. 권한과 계정을 확인하세요.");});}});
+        }catch(RuntimeException unavailable){handler.post(()->{if(!destroyed&&ticket==contactEditGeneration&&currentDialog==origin)warn("연락처를 읽을 수 없습니다. 권한과 계정을 확인하세요.");});}});
     }
     private void showContactEditor(ContactEditStore store,ContactEditStore.Snapshot snapshot,long rawId){
         showContactEditor(store,snapshot,rawId,null);
@@ -1265,33 +1365,33 @@ public final class TodayActivity extends Activity {
     private boolean restoreContactEditor(Bundle saved){
         if(saved==null||!saved.containsKey("contact_editor"))return false;
         try{Bundle state=saved.getBundle("contact_editor");if(state==null)throw new IllegalArgumentException("Contact draft required");ContactEditStore.Snapshot snapshot=ContactEditStore.restoreSnapshot(state.getBundle("snapshot"));showContactEditor(new ContactEditStore(this),snapshot,state.getLong("raw_id"),state);}
-        catch(RuntimeException invalid){toast("이전 연락처 초안을 복원하지 못했습니다.");}
+        catch(RuntimeException invalid){warn("이전 연락처 초안을 복원하지 못했습니다.");}
         return true;
     }
     private void showContactEditor(ContactEditStore store,ContactEditStore.Snapshot snapshot,long rawId,Bundle restored){
         final ContactEditorPage page;
-        try{page=new ContactEditorPage(this,regular,snapshot,rawId);if(restored!=null)page.restoreState(restored);}catch(RuntimeException invalid){toast(restored==null?"연락처를 읽을 수 없습니다. 권한과 계정을 확인하세요.":"이전 연락처 초안을 복원하지 못했습니다.");return;}
+        try{page=new ContactEditorPage(this,regular,snapshot,rawId);if(restored!=null)page.restoreState(restored);}catch(RuntimeException invalid){warn(restored==null?"연락처를 읽을 수 없습니다. 권한과 계정을 확인하세요.":"이전 연락처 초안을 복원하지 못했습니다.");return;}
         me.ancal.wmdroid.sdk.WmControls.localizeTree(page,UiLanguage.language(this));
         me.ancal.wmdroid.sdk.WmControls.restyleTree(page,regular,bold,accent,LauncherTheme.color(this,0xffc9e7e9,prefs.getBoolean("rose",false)));
         final boolean[] cancelled={false},saved={false};final UiDialog[] owner=new UiDialog[1];
         Runnable cancel=()->{if(page.blocksOwnerCommands())return;cancelled[0]=true;page.editor.closeSubcard(false);owner[0].dismiss();};
         owner[0]=dialog("연락처",page).setApplet("contacts").setCloseIsOk().setOnBack(cancel).setCloseValidator(()->{
             if(page.blocksOwnerCommands())return false;if(cancelled[0]||saved[0])return true;
-            if(page.saveOutcomeUnknown()){toast("이전 저장 결과를 확인할 수 없습니다. 연락처를 다시 열어 확인하세요.");return false;}
+            if(page.saveOutcomeUnknown()){warn("이전 저장 결과를 확인할 수 없습니다. 연락처를 다시 열어 확인하세요.");return false;}
             final ContactEditStore.Update[] updates;final ContactEditStore.Insert[] inserts;
             try{page.prepare();updates=page.updates();inserts=page.inserts();if(ContactEditStore.operations(snapshot,rawId,updates,inserts).isEmpty())return true;}
-            catch(RuntimeException invalid){toast("연락처 입력값을 확인하세요.");return false;}
-            if(DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED||DeviceApi.permission(this,Manifest.permission.WRITE_CONTACTS)!=PackageManager.PERMISSION_GRANTED){DeviceApi.request(this,new String[]{Manifest.permission.READ_CONTACTS,Manifest.permission.WRITE_CONTACTS},15);toast("연락처 저장 권한 허용 뒤 확인을 다시 누르세요.");return false;}
+            catch(RuntimeException invalid){warn("연락처 입력값을 확인하세요.");return false;}
+            if(DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED||DeviceApi.permission(this,Manifest.permission.WRITE_CONTACTS)!=PackageManager.PERMISSION_GRANTED){DeviceApi.request(this,new String[]{Manifest.permission.READ_CONTACTS,Manifest.permission.WRITE_CONTACTS},15);warn("연락처 저장 권한 허용 뒤 확인을 다시 누르세요.");return false;}
             page.setSaving(true);((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(screen.getWindowToken(),0);
             worker.execute(()->{try{store.save(snapshot,rawId,updates,inserts);handler.post(()->{if(destroyed)return;saved[0]=true;page.setSaving(false);if(currentDialog==owner[0]){owner[0].dismiss();refreshContacts();}});}
-                catch(RuntimeException failed){handler.post(()->{if(destroyed)return;page.setSaving(false);toast(failed instanceof SecurityException?"연락처 저장 권한을 확인하세요.":"연락처를 저장하지 못했습니다. 다른 변경이나 계정 상태를 확인하세요.");});}});
+                catch(RuntimeException failed){handler.post(()->{if(destroyed)return;page.setSaving(false);warn(failed instanceof SecurityException?"연락처 저장 권한을 확인하세요.":"연락처를 저장하지 못했습니다. 다른 변경이나 계정 상태를 확인하세요.");});}});
             return false;
         }).setCommands("",null,"메뉴",()->commandMenu(true,new me.ancal.wmdroid.sdk.WmMenuItem[]{
             me.ancal.wmdroid.sdk.WmMenuItem.command(1,ui("취소")),
             me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("Android에서 편집..."))
         },id->{if(id==1)cancel.run();else if(id==2){if(page.blocksOwnerCommands())return;page.prepare();show(dialog("Android에서 편집...",null).setAuthoredMessage("현재 초안을 버리고 Android 편집기를 여시겠습니까?").setPositiveButton("확인",(d,n)->{cancel.run();launch(new Intent(Intent.ACTION_EDIT,ContactsStore.uri(Long.toString(snapshot.accounts()[0].contactId))));}).setNegativeButton("취소",null).create());}})).setCommandMenus(false,true).create();
         show(owner[0]);
-        if(page.saveOutcomeUnknown())toast("이전 저장 결과를 확인할 수 없습니다. 연락처를 다시 열어 확인하세요.");
+        if(page.saveOutcomeUnknown())warn("이전 저장 결과를 확인할 수 없습니다. 연락처를 다시 열어 확인하세요.");
     }
     private void openContactSummary(String key){
         final ContactsSummaryPage[] holder=new ContactsSummaryPage[1];
@@ -1317,7 +1417,7 @@ public final class TodayActivity extends Activity {
         currentDialog.leftCaption(page.client.selectedTab()==1||page.selectedAddress()!=null?"편집":link!=null?link.kind==me.ancal.wmdroid.sdk.WmContactSummaryView.EMAIL?"전자 메일":"찾아보기":phone!=null&&phone.action==me.ancal.wmdroid.sdk.WmContactSummaryView.SMS?"문자 보내기":"통화");
     }
     private void openContactLink(me.ancal.wmdroid.sdk.WmContactSummaryView.Link link){
-        try{launch(link.kind==me.ancal.wmdroid.sdk.WmContactSummaryView.EMAIL?ContactActions.email(link.value):ContactActions.website(link.value));}catch(IllegalArgumentException invalid){toast("연락처 주소를 확인하세요.");}
+        try{launch(link.kind==me.ancal.wmdroid.sdk.WmContactSummaryView.EMAIL?ContactActions.email(link.value):ContactActions.website(link.value));}catch(IllegalArgumentException invalid){warn("연락처 주소를 확인하세요.");}
     }
     private void contactSummaryCommands(ContactsSummaryPage page){
         me.ancal.wmdroid.sdk.WmContactSummaryView.Phone phone=page.selected();
@@ -1346,6 +1446,7 @@ public final class TodayActivity extends Activity {
     private int voicemailQueryGeneration;
     private void openPhone(){
         if(todayForeground&&reuseApplet("phone"))return;
+        if(openAppletTarget("phone"))return;
         me.ancal.wmdroid.sdk.WmPhoneView view=new me.ancal.wmdroid.sdk.WmPhoneView(this,regular,bold,accent,new me.ancal.wmdroid.sdk.WmPhoneView.Listener(){
             public void dial(String number){dialPhone(number);}public void voicemail(){dialVoicemail();}public void speedDial(){phoneSpeedDial();}public void history(){phoneHistory();}
         });
@@ -1361,14 +1462,14 @@ public final class TodayActivity extends Activity {
     }
     private void updatePhoneClient(){for(UiDialog dialog=currentDialog;dialog!=null;dialog=dialog.previous)if(dialog.spec.view instanceof me.ancal.wmdroid.sdk.WmPhoneView)((me.ancal.wmdroid.sdk.WmPhoneView)dialog.spec.view).setStatus(trayPhone.caption());}
     private void dialPhone(String number){
-        final Intent call;try{call=PhoneActions.call(number);}catch(IllegalArgumentException invalid){toast("전화번호를 확인하세요.");return;}
+        final Intent call;try{call=PhoneActions.call(number);}catch(IllegalArgumentException invalid){warn("전화번호를 확인하세요.");return;}
         if(DeviceApi.permission(this,Manifest.permission.CALL_PHONE)!=PackageManager.PERMISSION_GRANTED){
             show(new UiDialog.Builder(this).setTitle("전화").setMessage(ui("전화 권한을 허용한 다음 통화 버튼을 다시 누르세요."))
                 .setPositiveButton("권한 허용",(d,w)->DeviceApi.request(this,new String[]{Manifest.permission.CALL_PHONE},12)).setNegativeButton("취소",null).create());return;
         }launch(call);
     }
-    private void messagePhone(String number){try{launch(PhoneActions.message(number));}catch(IllegalArgumentException invalid){toast("전화번호를 확인하세요.");}}
-    private void dialVoicemail(){if(phoneVoicemail.isEmpty()){toast("음성 사서함 번호를 확인할 수 없습니다.");return;}dialPhone(phoneVoicemail);}
+    private void messagePhone(String number){try{launch(PhoneActions.message(number));}catch(IllegalArgumentException invalid){warn("전화번호를 확인하세요.");}}
+    private void dialVoicemail(){if(phoneVoicemail.isEmpty()){warn("음성 사서함 번호를 확인할 수 없습니다.");return;}dialPhone(phoneVoicemail);}
     private void phoneHistory(){
         // ponytail: system history adapter until a verified native history view and
         // the Android default-dialer/CallLog permission contract are implemented.
@@ -1385,7 +1486,7 @@ public final class TodayActivity extends Activity {
             me.ancal.wmdroid.sdk.WmMenuItem.submenu(ui("보기"),me.ancal.wmdroid.sdk.WmMenuItem.command(5,ui("통화 기록")),me.ancal.wmdroid.sdk.WmMenuItem.command(6,ui(view.isKeypadVisible()?"키패드 숨기기":"키패드 표시")))
         };
         commandMenu(true,items,id->{if(id==1)phoneSpeedDial();else if(id==2)messagePhone(view.number());
-            else if(id==3){try{android.content.ClipData clip=clipboard.getPrimaryClip();if(clip!=null&&clip.getItemCount()>0){CharSequence value=clip.getItemAt(0).coerceToText(this);if(value!=null)view.setNumber(view.number()+value);}}catch(SecurityException|IllegalArgumentException invalid){toast("전화번호를 확인하세요.");}}
+            else if(id==3){try{android.content.ClipData clip=clipboard.getPrimaryClip();if(clip!=null&&clip.getItemCount()>0){CharSequence value=clip.getItemAt(0).coerceToText(this);if(value!=null)view.setNumber(view.number()+value);}}catch(SecurityException|IllegalArgumentException invalid){warn("전화번호를 확인하세요.");}}
             else if(id==4)launch(new Intent(Intent.ACTION_DIAL));else if(id==5)phoneHistory();else if(id==6){view.setKeypadVisible(!view.isKeypadVisible());currentDialog.leftCaption(view.isKeypadVisible()?"키패드 숨기기":"키패드 표시");}
         });
     }
@@ -1393,7 +1494,7 @@ public final class TodayActivity extends Activity {
         me.ancal.wmdroid.sdk.WmSpeedDialView.Entry[] saved=PhoneSpeedDialStore.read(prefs),rows=new me.ancal.wmdroid.sdk.WmSpeedDialView.Entry[saved.length+1];rows[0]=new me.ancal.wmdroid.sdk.WmSpeedDialView.Entry(1,"음성 사서함",phoneVoicemail);System.arraycopy(saved,0,rows,1,saved.length);return rows;
     }
     private void phoneSpeedDial(){
-        final me.ancal.wmdroid.sdk.WmSpeedDialView view;try{view=new me.ancal.wmdroid.sdk.WmSpeedDialView(this,regular,bold,accent,phoneShortcuts());}catch(IllegalStateException malformed){toast("단축 다이얼을 읽을 수 없습니다.");return;}
+        final me.ancal.wmdroid.sdk.WmSpeedDialView view;try{view=new me.ancal.wmdroid.sdk.WmSpeedDialView(this,regular,bold,accent,phoneShortcuts());}catch(IllegalStateException malformed){warn("단축 다이얼을 읽을 수 없습니다.");return;}
         me.ancal.wmdroid.sdk.WmControls.localizeTree(view,UiLanguage.language(this));
         show(dialog("전화",view).setCloseIsOk().setCommands("통화",()->{me.ancal.wmdroid.sdk.WmSpeedDialView.Entry chosen=view.selected();if(chosen!=null){if(chosen.slot==1)dialVoicemail();else dialPhone(chosen.number);}},"메뉴",()->phoneSpeedCommands(view)).setCommandMenus(false,true).create());
     }
@@ -1401,18 +1502,18 @@ public final class TodayActivity extends Activity {
         me.ancal.wmdroid.sdk.WmSpeedDialView.Entry chosen=view.selected();
         commandMenu(true,new me.ancal.wmdroid.sdk.WmMenuItem[]{me.ancal.wmdroid.sdk.WmMenuItem.command(1,ui("새로 만들기")),me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("편집...")).withEnabled(chosen!=null),me.ancal.wmdroid.sdk.WmMenuItem.command(3,ui("삭제")).withEnabled(chosen!=null&&chosen.slot!=1)},id->{
             if(id==1||id==2){if(id==2&&chosen!=null&&chosen.slot==1){show(new UiDialog.Builder(this).setTitle("음성 사서함").setMessage(ui("SIM 음성 사서함 번호는 Android 전화 앱에서 변경합니다.")).setPositiveButton("Android 전화",(d,w)->launch(new Intent(Intent.ACTION_DIAL))).setNegativeButton("닫기",null).create());return;}editSpeedDial(view,id==1?null:chosen);}
-            else if(id==3&&chosen!=null)show(new UiDialog.Builder(this).setTitle("단축 다이얼").setMessage(ui("선택한 단축 다이얼을 삭제할까요?")).setPositiveButton("삭제",(d,w)->{try{PhoneSpeedDialStore.remove(prefs,chosen.slot);view.setEntries(phoneShortcuts());}catch(IllegalStateException malformed){toast("단축 다이얼을 읽을 수 없습니다.");}}).setNegativeButton("취소",null).create());
+            else if(id==3&&chosen!=null)show(new UiDialog.Builder(this).setTitle("단축 다이얼").setMessage(ui("선택한 단축 다이얼을 삭제할까요?")).setPositiveButton("삭제",(d,w)->{try{PhoneSpeedDialStore.remove(prefs,chosen.slot);view.setEntries(phoneShortcuts());}catch(IllegalStateException malformed){warn("단축 다이얼을 읽을 수 없습니다.");}}).setNegativeButton("취소",null).create());
         });
     }
     private void editSpeedDial(me.ancal.wmdroid.sdk.WmSpeedDialView view,me.ancal.wmdroid.sdk.WmSpeedDialView.Entry previous){editSpeedDial(previous,"","",()->view.setEntries(phoneShortcuts()));}
     private void editSpeedDial(me.ancal.wmdroid.sdk.WmSpeedDialView.Entry previous,String seedName,String seedNumber,Runnable saved){
-        final int slot;try{slot=previous==null?PhoneSpeedDialStore.freeSlot(prefs):previous.slot;}catch(IllegalStateException full){toast("빈 단축 다이얼 위치가 없습니다.");return;}
+        final int slot;try{slot=previous==null?PhoneSpeedDialStore.freeSlot(prefs):previous.slot;}catch(IllegalStateException full){warn("빈 단축 다이얼 위치가 없습니다.");return;}
         LinearLayout form=column();form.setPadding(12,12,12,0);EditText name=input("이름",previous==null?seedName:previous.name),number=input("전화번호",previous==null?seedNumber:previous.number);number.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
         TextView position=ClassicUi.text(this,regular,UiLanguage.format(this,"위치: %d",slot));form.addView(position,new LinearLayout.LayoutParams(-1,44));form.addView(name,new LinearLayout.LayoutParams(-1,44));form.addView(number,new LinearLayout.LayoutParams(-1,44));
         final boolean[] cancelled={false};
         // Native New chooses a Contacts record; this manual editor is an explicit
         // Android adaptation until the shared Contacts applet/provider is available.
-        show(dialog("단축 다이얼",form).setCloseValidator(()->{if(cancelled[0])return true;try{PhoneSpeedDialStore.put(prefs,slot,name.getText().toString().trim(),number.getText().toString());saved.run();return true;}catch(IllegalArgumentException invalid){toast("이름과 전화번호를 확인하세요.");return false;}catch(IllegalStateException malformed){toast("단축 다이얼을 읽을 수 없습니다.");return false;}}).setPropertySheet(null)
+        show(dialog("단축 다이얼",form).setCloseValidator(()->{if(cancelled[0])return true;try{PhoneSpeedDialStore.put(prefs,slot,name.getText().toString().trim(),number.getText().toString());saved.run();return true;}catch(IllegalArgumentException invalid){warn("이름과 전화번호를 확인하세요.");return false;}catch(IllegalStateException malformed){warn("단축 다이얼을 읽을 수 없습니다.");return false;}}).setPropertySheet(null)
             .setOnLanguageChanged(()->position.setText(UiLanguage.format(this,"위치: %d",slot)))
             .setCommands("",null,"메뉴",()->commandMenu(true,new String[]{ui("취소")},-1,id->{cancelled[0]=true;closePage();})).setCommandMenus(false,true).create());
     }
@@ -1420,7 +1521,7 @@ public final class TodayActivity extends Activity {
     private void openMessageNotifications(){
         if(todayForeground&&reuseApplet("notifications"))return;
         if(Build.VERSION.SDK_INT<21||!MessageNotificationPage.available()){
-            show(new UiDialog.Builder(this).setTitle("받은 편지함 연결").setApplet("notifications").setMessage(ui("Android의 메시지·메일 알림 개수를 표시합니다. 알림 접근을 직접 허용할 수 있습니다."))
+            show(new UiDialog.Builder(this).setTitle("받은 편지함 연결").setApplet("notifications").setMessage(ui("Android의 메시지와 메일 알림 개수를 표시합니다. 알림 접근을 직접 허용할 수 있습니다."))
                     .setPositiveButton("알림 연결",(d,w)->launch(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).setNegativeButton("취소",null).create());return;
         }
         show(dialog("메시지 알림",new MessageNotificationPage(this)).setApplet("notifications").create());
@@ -1442,13 +1543,13 @@ public final class TodayActivity extends Activity {
                 TextView notice=owner.vgaText(owner.ui("알림 접근이 연결되지 않았습니다."),24,false);notice.setTextColor(Color.BLACK);notice.setPadding(12,12,12,12);rows.addView(notice,new LayoutParams(-1,-2));
                 TextView connect=entry(owner.ui("알림 연결"));connect.setOnClickListener(v->{if(connect.getParent()==rows&&isShown())owner.launch(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));});
             }else if(entries.isEmpty()){
-                TextView notice=owner.vgaText(owner.ui("메시지·메일 알림이 없습니다."),24,false);notice.setTextColor(Color.BLACK);notice.setPadding(12,12,12,12);rows.addView(notice,new LayoutParams(-1,-2));
+                TextView notice=owner.vgaText(owner.ui("메시지와 메일 알림이 없습니다."),24,false);notice.setTextColor(Color.BLACK);notice.setPadding(12,12,12,12);rows.addView(notice,new LayoutParams(-1,-2));
             }else for(MessageNotifications.Entry notification:entries){
                 TextView row=entry(notification.title);row.setContentDescription(notification.title+", "+notification.packageName);row.setEnabled(notification.contentIntent!=null);
                 if(notification.contentIntent!=null)row.setOnClickListener(v->{
                     if(row.getParent()!=rows||!isShown())return;
                     List<MessageNotifications.Entry> current=MessageNotifications.snapshot();if(current==null||!current.contains(notification)){refresh();return;}
-                    try{notification.contentIntent.send();}catch(android.app.PendingIntent.CanceledException canceled){owner.toast("알림을 열 수 없습니다. 알림 목록을 새로 고칩니다.");refresh();}
+                    try{notification.contentIntent.send();}catch(android.app.PendingIntent.CanceledException canceled){owner.warn("알림을 열 수 없습니다. 알림 목록을 새로 고칩니다.");refresh();}
                 });
             }
             scroll.scrollToPosition(position);
@@ -1460,11 +1561,35 @@ public final class TodayActivity extends Activity {
     }
     private void openMessages() {
         if(todayForeground&&reuseApplet("messages"))return;
-        if (prefs.getInt("message_count", -1) < 0) {
-            show(new UiDialog.Builder(this).setTitle("받은 편지함 연결").setApplet("messages").setMessage(ui("Android의 메시지·메일 알림 개수를 표시합니다. 알림 접근을 직접 허용할 수 있습니다."))
-                    .setPositiveButton("알림 연결", (d, w) -> launch(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
-                    .setNeutralButton("메시지 열기", (d, w) -> launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING))).setNegativeButton("취소", null).create());
-        } else launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING));
+        if(openAppletTarget("messages"))return;
+        final me.ancal.wmdroid.sdk.WmAccountsView[] holder=new me.ancal.wmdroid.sdk.WmAccountsView[1];
+        final java.util.List<Runnable> actions=new java.util.ArrayList<>();
+        holder[0]=new me.ancal.wmdroid.sdk.WmAccountsView(this,regular,accent,index->{if(index>=0&&index<actions.size())actions.get(index).run();});
+        renderMessageAccounts(holder[0],actions);
+        show(dialog("메시지",holder[0]).setApplet("messages").setCommands("선택",()->{int i=holder[0].selected();if(i>=0&&i<actions.size())actions.get(i).run();},"메뉴",()->commandMenu(true,new me.ancal.wmdroid.sdk.WmMenuItem[]{
+            me.ancal.wmdroid.sdk.WmMenuItem.command(1,ui("알림 연결")),me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("새로 고침"))
+        },id->{if(id==1)launch(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));else renderMessageAccounts(holder[0],actions);})).setCommandMenus(false,true).create());
+    }
+    /** WM6.1 account picker mapped to Android: SMS/MMS open the default SMS app, the
+     * e-mail account opens the default mail app, and outres 31795 adds an Android account.
+     * Unread counts come from the notification listener when it is connected. */
+    private void renderMessageAccounts(me.ancal.wmdroid.sdk.WmAccountsView view,java.util.List<Runnable> actions){
+        actions.clear();java.util.List<me.ancal.wmdroid.sdk.WmAccountsView.Account> rows=new java.util.ArrayList<>();
+        String sms=Build.VERSION.SDK_INT>=19?android.provider.Telephony.Sms.getDefaultSmsPackage(this):null;
+        android.content.pm.ResolveInfo mail=getPackageManager().resolveActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN,Intent.CATEGORY_APP_EMAIL),0);
+        String mailPackage=mail==null||mail.activityInfo==null?null:mail.activityInfo.packageName;
+        int smsUnread=0,mailUnread=0;java.util.List<MessageNotifications.Entry> active=MessageNotifications.snapshot();
+        if(active!=null)for(MessageNotifications.Entry e:active){if(e.packageName.equals(sms))smsUnread++;else if(e.packageName.equals(mailPackage))mailUnread++;}
+        Runnable openSms=()->{Intent i=sms==null?null:getPackageManager().getLaunchIntentForPackage(sms);launch(i!=null?i:new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING));};
+        rows.add(new me.ancal.wmdroid.sdk.WmAccountsView.Account(ui("SMS"),null,me.ancal.wmdroid.sdk.WmResources.iconBitmap(this,"messaging/sms.png",32,32,"💬"),smsUnread));actions.add(openSms);
+        rows.add(new me.ancal.wmdroid.sdk.WmAccountsView.Account(ui("MMS"),null,me.ancal.wmdroid.sdk.WmResources.iconBitmap(this,"messaging/mms.png",32,32,"🖼"),0));actions.add(openSms);
+        if(mailPackage!=null&&!"android".equals(mailPackage)){
+            rows.add(new me.ancal.wmdroid.sdk.WmAccountsView.Account(mail.loadLabel(getPackageManager()).toString(),null,me.ancal.wmdroid.sdk.WmResources.iconBitmap(this,"messaging/outlook.png",32,32,"✉"),mailUnread));
+            actions.add(()->{Intent i=getPackageManager().getLaunchIntentForPackage(mailPackage);if(i!=null)launch(i);});
+        }
+        rows.add(new me.ancal.wmdroid.sdk.WmAccountsView.Account(ui("새 전자 메일 계정"),ui("새 계정을 설정하려면 누르십시오."),me.ancal.wmdroid.sdk.WmResources.iconBitmap(this,"messaging/new-account.png",32,32,"✉"),0));
+        actions.add(()->launch(new Intent(Settings.ACTION_ADD_ACCOUNT)));
+        view.setAccounts(rows.toArray(new me.ancal.wmdroid.sdk.WmAccountsView.Account[0]));
     }
     private void openTodayCalendar(){
         java.time.LocalDate today=java.time.LocalDate.now();
@@ -1474,12 +1599,13 @@ public final class TodayActivity extends Activity {
     private void openCalendar(java.time.LocalDate day) {openCalendar(day,null);}
     private void openCalendar(java.time.LocalDate day,CalendarStore.Occurrence occurrence) {
         if(todayForeground&&reuseApplet("calendar"))return;
+        if(occurrence==null&&openAppletTarget("calendar"))return;
         if(pendingAppointmentState!=null){
             for(UiDialog dialog=currentDialog;dialog!=null;dialog=dialog.previous)if(dialog==pendingAppointmentOwner){while(currentDialog!=dialog)if(!currentDialog.dismiss())return;retryAppointment(dialog);return;}
             Bundle state=new Bundle();state.putBundle("appointment_editor",pendingAppointmentState);restoreAppointment(state,true);return;
         }
         if (DeviceApi.permission(this,Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-            show(new UiDialog.Builder(this).setTitle("오늘의 일정").setApplet("calendar").setMessage(ui("기기 캘린더의 약속을 일정·월 보기에 표시할까요?"))
+            show(new UiDialog.Builder(this).setTitle("오늘의 일정").setApplet("calendar").setMessage(ui("기기 캘린더의 약속을 일정 보기와 월 보기에 표시할까요?"))
                     .setPositiveButton("일정 연결", (d, w) -> DeviceApi.request(this,new String[]{Manifest.permission.READ_CALENDAR}, 10))
                     .setNeutralButton("캘린더 열기", (d, w) -> launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))).setNegativeButton("취소", null).create());
         } else {
@@ -1532,19 +1658,32 @@ public final class TodayActivity extends Activity {
         startMenu=new me.ancal.wmdroid.sdk.WmCommandMenu(this,currentDialog.footer,right,regular,items,ui(" 선택됨"),LauncherTheme.selection(this,prefs.getBoolean("rose",false)),action::accept,()->startMenu=null);
         screen.addView(startMenu,new FrameLayout.LayoutParams(-1,-1));if(pointer!=null)pointer.bringToFront();
     }
+    private String appointmentMessage(CalendarStore.Occurrence item,CalendarStore.Event event){
+        java.time.format.DateTimeFormatter f=java.time.format.DateTimeFormatter.ofPattern(ui("yyyy년 M월 d일 a h:mm"),UiLanguage.locale(this));
+        String when=item.allDay?item.startDay()+" — "+item.lastDay()+ui(" (종일)"):java.time.Instant.ofEpochMilli(item.begin).atZone(java.time.ZoneId.systemDefault()).format(f)+"\n"+java.time.Instant.ofEpochMilli(item.end).atZone(java.time.ZoneId.systemDefault()).format(f);
+        String message=item.title+"\n"+when+(item.location.isEmpty()?"":"\n"+item.location)+(event.draft.notes.isEmpty()?"":"\n\n"+event.draft.notes);
+        return event.writable&&!event.repeating?message:message+"\n\n"+ui(event.repeating?"되풀이 약속은 편집할 수 없습니다.":"읽기 전용 캘린더입니다.");
+    }
     private void appointmentDetails(CalendarStore.Occurrence item,CalendarPage calendarView){
+        final UiDialog origin=currentDialog;if(origin==null||origin.spec.view!=calendarView)return;
+        final int request=++appointmentDetailsRequest;final java.time.LocalDate day=calendarView.selectedDay();final int mode=calendarView.viewMode();
         CalendarStore store=new CalendarStore(this);worker.execute(()->{try{
-            CalendarStore.Event event=store.event(item.id);java.time.format.DateTimeFormatter f=java.time.format.DateTimeFormatter.ofPattern(ui("yyyy년 M월 d일 a h:mm"),UiLanguage.locale(this));
-            String when=item.allDay?item.startDay()+" — "+item.lastDay()+ui(" (종일)"):java.time.Instant.ofEpochMilli(item.begin).atZone(java.time.ZoneId.systemDefault()).format(f)+"\n"+java.time.Instant.ofEpochMilli(item.end).atZone(java.time.ZoneId.systemDefault()).format(f);
-            handler.post(()->{if(destroyed)return;String message=item.title+"\n"+when+(item.location.isEmpty()?"":"\n"+item.location)+(event.draft.notes.isEmpty()?"":"\n\n"+event.draft.notes);UiDialog.Builder d=new UiDialog.Builder(this).setTitle("약속").setMessage(message);
-                if(event.writable&&!event.repeating)d.setPositiveButton("편집",(w,n)->editAppointment(event,calendarView)).setNeutralButton("약속 삭제",(w,n)->deleteAppointment(event,calendarView));
-                else d.setMessage(message+"\n\n"+ui(event.repeating?"되풀이 약속은 편집할 수 없습니다.":"읽기 전용 캘린더입니다."));show(d.setNegativeButton("닫기",null).create());});
-        }catch(RuntimeException failure){handler.post(()->toast("약속을 읽을 수 없습니다."));}});
+            CalendarStore.Event event=store.event(item.id);
+            handler.post(()->{if(destroyed||!resumed||todayForeground||request!=appointmentDetailsRequest||currentDialog!=origin||origin.dismissed||!day.equals(calendarView.selectedDay())||mode!=calendarView.viewMode())return;String message;try{message=appointmentMessage(item,event);}catch(RuntimeException unavailable){warn("약속을 읽을 수 없습니다.");return;}boolean editable=event.writable&&!event.repeating;final UiDialog[] owner=new UiDialog[1];UiDialog.Builder d=new UiDialog.Builder(this).setTitle("약속").setMessage(message).setOnLanguageChanged(()->{try{owner[0].messageView.setText(appointmentMessage(item,event));}catch(RuntimeException unavailable){warn("약속을 읽을 수 없습니다.");}});
+                d.setCommands(editable?"편집":"",editable?()->{owner[0].dismiss();editAppointment(event,calendarView);}:null,"메뉴",()->commandMenu(true,editable?new String[]{"참석자","약속 삭제","닫기"}:new String[]{"참석자","닫기"},-1,index->{if(currentDialog!=owner[0])return;if(index==0)appointmentAttendees(event.id,owner[0]);else{owner[0].dismiss();if(editable&&index==1)deleteAppointment(event,calendarView);}})).setCommandMenus(false,true);owner[0]=d.create();show(owner[0]);});
+        }catch(RuntimeException failure){handler.post(()->{if(destroyed||!resumed||todayForeground||request!=appointmentDetailsRequest||currentDialog!=origin||origin.dismissed||!day.equals(calendarView.selectedDay())||mode!=calendarView.viewMode())return;warn("약속을 읽을 수 없습니다.");});}});
+    }
+    private void appointmentAttendees(long eventId,UiDialog origin){
+        if(origin==null||currentDialog!=origin||origin.dismissed||destroyed||!resumed||todayForeground)return;final int request=++attendeeRequest;
+        CalendarStore store=new CalendarStore(this);worker.execute(()->{try{
+            me.ancal.wmdroid.sdk.WmAttendeesView.Entry[] entries=store.attendees(eventId);
+            handler.post(()->{if(destroyed||!resumed||todayForeground||request!=attendeeRequest||currentDialog!=origin||origin.dismissed)return;me.ancal.wmdroid.sdk.WmAttendeesView view=new me.ancal.wmdroid.sdk.WmAttendeesView(this,regular,bold,UiLanguage.language(this),accent);view.setEntries(entries);show(new UiDialog.Builder(this).setTitle("참석자").setApplet("calendar").setView(view).setCloseIsOk().hideSoftkeys().create());});
+        }catch(RuntimeException failure){handler.post(()->{if(destroyed||!resumed||todayForeground||request!=attendeeRequest||currentDialog!=origin||origin.dismissed)return;warn("참석자를 읽을 수 없습니다.");});}});
     }
     private Bundle pendingAppointmentState;
     private boolean pendingAppointmentLoading;
     private UiDialog pendingAppointmentOwner;
-    private int appointmentRequest,appointmentEditRequest;
+    private int appointmentRequest,appointmentEditRequest,appointmentDetailsRequest,attendeeRequest;
     private static java.time.LocalDate appointmentDay(Bundle state){
         if(state==null||state.size()!=5||!(state.get("schema") instanceof Integer)||state.getInt("schema")!=1||!(state.get("page") instanceof Bundle)||!(state.get("day") instanceof String)||!(state.get("mode") instanceof Integer)||state.getInt("mode")<0||state.getInt("mode")>4||!(state.get("saving") instanceof Boolean))throw new IllegalArgumentException("Invalid appointment owner state");
         AppointmentPage.restoredOrigin(state.getBundle("page"));java.time.LocalDate day;
@@ -1559,7 +1698,7 @@ public final class TodayActivity extends Activity {
     private boolean restoreAppointment(Bundle saved,boolean visible){
         if(saved==null||!saved.containsKey("appointment_editor"))return false;
         try{pendingAppointmentState=saved.getBundle("appointment_editor");appointmentDay(pendingAppointmentState);}
-        catch(RuntimeException invalid){pendingAppointmentState=null;toast("이전 일정 초안을 복원하지 못했습니다.");return true;}
+        catch(RuntimeException invalid){pendingAppointmentState=null;warn("이전 일정 초안을 복원하지 못했습니다.");return true;}
         if(!visible)return false;
         ++appointmentRequest;pendingAppointmentLoading=false;
         UiDialog recovery=new UiDialog.Builder(this).setTitle("약속").setApplet("calendar").setAuthoredMessage("이전 일정 초안이 보관되어 있습니다. 권한과 캘린더를 확인한 뒤 다시 시도하세요.").setPositiveButton("다시 시도",null).setNegativeButton("취소",null).setCloseValidator(()->{if(pendingAppointmentLoading)return false;pendingAppointmentState=null;pendingAppointmentOwner=null;return true;}).create();show(recovery);pendingAppointmentOwner=recovery;
@@ -1574,45 +1713,82 @@ public final class TodayActivity extends Activity {
                 final CalendarPage[] holder=new CalendarPage[1];CalendarPage view=new CalendarPage(this,regular,bold,worker,item->appointmentDetails(item,holder[0]),appointmentDay(state),state.getInt("mode"));holder[0]=view;
                 if(!origin.dismiss())return;showCalendar(view);showAppointmentEditor(existing,view,targets,state);
             });
-        }catch(RuntimeException unavailable){handler.post(()->{if(destroyed||request!=appointmentRequest)return;pendingAppointmentLoading=false;origin.getButton(UiDialog.BUTTON_POSITIVE).setEnabled(true);if(currentDialog==origin&&pendingAppointmentState==state)toast("캘린더 목록을 읽을 수 없습니다.");});}});
+        }catch(RuntimeException unavailable){handler.post(()->{if(destroyed||request!=appointmentRequest)return;pendingAppointmentLoading=false;origin.getButton(UiDialog.BUTTON_POSITIVE).setEnabled(true);if(currentDialog==origin&&pendingAppointmentState==state)warn("캘린더 목록을 읽을 수 없습니다.");});}});
     }
     private void editAppointment(CalendarStore.Event existing,CalendarPage calendarView){
-        final UiDialog origin=currentDialog;final int request=++appointmentEditRequest;CalendarStore store=new CalendarStore(this);worker.execute(()->{try{
-            java.util.List<CalendarStore.CalendarTarget> targets=store.writableCalendars();handler.post(()->{if(!destroyed&&request==appointmentEditRequest&&currentDialog==origin)showAppointmentEditor(existing,calendarView,targets,null);});
-        }catch(RuntimeException unavailable){handler.post(()->{if(!destroyed&&request==appointmentEditRequest&&currentDialog==origin)toast("캘린더 목록을 읽을 수 없습니다.");});}});
+        final UiDialog origin=currentDialog;if(calendarView==null||origin==null||origin.spec.view!=calendarView||origin.dismissed||destroyed||!resumed||todayForeground)return;
+        final int request=++appointmentEditRequest;final java.time.LocalDate day=calendarView.selectedDay();final int mode=calendarView.viewMode();CalendarStore store=new CalendarStore(this);worker.execute(()->{try{
+            java.util.List<CalendarStore.CalendarTarget> targets=store.writableCalendars();handler.post(()->{if(destroyed||!resumed||todayForeground||request!=appointmentEditRequest||currentDialog!=origin||origin.dismissed||!day.equals(calendarView.selectedDay())||mode!=calendarView.viewMode())return;showAppointmentEditor(existing,calendarView,targets,null);});
+        }catch(RuntimeException unavailable){handler.post(()->{if(destroyed||!resumed||todayForeground||request!=appointmentEditRequest||currentDialog!=origin||origin.dismissed||!day.equals(calendarView.selectedDay())||mode!=calendarView.viewMode())return;warn("캘린더 목록을 읽을 수 없습니다.");});}});
     }
     private void showAppointmentEditor(CalendarStore.Event existing,CalendarPage calendarView,java.util.List<CalendarStore.CalendarTarget> targets,Bundle restored){
         if(restored!=null)appointmentDay(restored);
         Bundle snapshot=restored==null?null:restored.getBundle("page");boolean unknown=restored!=null&&restored.getBoolean("saving");boolean unchanged=snapshot==null||AppointmentPage.matchesEvent(snapshot,existing);boolean writable=unchanged&&(existing==null||existing.writable&&!existing.repeating);final AppointmentPage[] page=new AppointmentPage[1];
         CalendarDraft initial=snapshot==null?(existing==null?calendarView.newDraft():existing.draft):AppointmentPage.restoredOrigin(snapshot);
-        int startYear=initial.startDate.getYear(),endYear=initial.endDate.getYear();if(startYear<1900||startYear>2999||endYear<1900||endYear>2999){toast("날짜는 1900년부터 2999년까지 선택할 수 있습니다.");return;}
+        int startYear=initial.startDate.getYear(),endYear=initial.endDate.getYear();if(startYear<1900||startYear>2999||endYear<1900||endYear>2999){warn("날짜는 1900년부터 2999년까지 선택할 수 있습니다.");return;}
         AppointmentPage.Choose choose=()->{if(!writable||unknown){page[0].error("이 약속은 현재 편집할 수 없습니다.");return;}if(existing!=null){page[0].error("현재 다른 캘린더로 이동할 수 없습니다.");return;}if(targets.isEmpty()){page[0].error("쓰기 가능한 캘린더가 없습니다.");return;}calendarMenu(targets.stream().map(t->t.name).toArray(String[]::new),n->page[0].calendar(targets.get(n)));};
-        try{page[0]=snapshot==null?new AppointmentPage(this,regular,initial,choose,existing):new AppointmentPage(this,regular,snapshot,choose);}catch(RuntimeException invalid){toast("이전 일정 초안을 복원하지 못했습니다.");return;}
+        try{page[0]=snapshot==null?new AppointmentPage(this,regular,initial,choose,existing):new AppointmentPage(this,regular,snapshot,choose);}catch(RuntimeException invalid){warn("이전 일정 초안을 복원하지 못했습니다.");return;}
         page[0].allowRecurrence(existing==null);page[0].allowReminder(existing==null||existing.reminderEditable);page[0].saveOutcomeUnknown(unknown);
-        UiDialog dialog=new UiDialog.Builder(this).setTitle(existing==null?"새 약속":"약속 편집").setView(page[0]).setPositiveButton("확인",null).setNegativeButton("취소",null).create();show(dialog);
+        // Native Menu91: blank left key, right Menu; the caption OK saves through an unattached save command.
+        final TextView save=new TextView(this);final UiDialog[] owner=new UiDialog[1];
+        final TextUndo undo=new TextUndo(page[0]);UiDialog dialog=new UiDialog.Builder(this).setTitle("일정").setView(page[0]).setOnDone((d,n)->{if(save.isEnabled())save.performClick();}).setCommands("",null,"메뉴",()->appointmentMenu(owner[0],undo)).setCommandMenus(false,true).create();owner[0]=dialog;show(dialog);
         if(snapshot!=null)page[0].restoreState(snapshot);
         long targetId=snapshot!=null?snapshot.getLong("calendar"):existing==null?(targets.isEmpty()?-1:targets.get(0).id):existing.calendarId;
         for(CalendarStore.CalendarTarget target:targets)if(target.id==targetId)page[0].calendar(target);
-        dialog.getButton(UiDialog.BUTTON_POSITIVE).setEnabled(writable&&!unknown);
+        save.setEnabled(writable&&!unknown);
         if(unknown)page[0].error("이전 저장 결과를 확인할 수 없습니다. 일정을 다시 열어 확인하세요.");else if(!writable)page[0].error("약속이 변경되었습니다. 초안을 보관했으니 일정을 다시 확인하세요.");else if(page[0].calendarId()<0)page[0].error("쓰기 가능한 캘린더가 없습니다.");
         CalendarStore store=new CalendarStore(this);
-        dialog.getButton(UiDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(!writable||page[0].saveOutcomeUnknown()||me.ancal.wmdroid.sdk.WmControls.blocksOwnerCommands(page[0]))return;CalendarDraft draft;try{draft=page[0].draft();if(page[0].calendarId()<0)throw new IllegalArgumentException("쓰기 가능한 캘린더가 없습니다.");}catch(IllegalArgumentException bad){page[0].error(bad.getMessage());return;}
+        save.setOnClickListener(v->{if(!writable||page[0].saveOutcomeUnknown()||me.ancal.wmdroid.sdk.WmControls.blocksOwnerCommands(page[0]))return;CalendarDraft draft;try{draft=page[0].draft();if(page[0].calendarId()<0)throw new IllegalArgumentException("쓰기 가능한 캘린더가 없습니다.");}catch(IllegalArgumentException bad){page[0].error(bad.getMessage());return;}
             if(existing!=null&&page[0].calendarId()==existing.calendarId&&draft.sameNonrecurringContent(existing.draft,java.time.ZoneId.systemDefault())){dialog.dismiss();return;}
             if(DeviceApi.permission(this,Manifest.permission.WRITE_CALENDAR)!=PackageManager.PERMISSION_GRANTED){DeviceApi.request(this,new String[]{Manifest.permission.WRITE_CALENDAR},12);page[0].error("일정 저장 권한 허용 뒤 확인을 다시 누르세요.");return;}
-            final long targetCalendarId=page[0].calendarId();page[0].setSaving(true);dialog.getButton(UiDialog.BUTTON_POSITIVE).setEnabled(false);
-            worker.execute(()->{try{final long savedId=store.save(existing,targetCalendarId,draft);handler.post(()->{if(destroyed)return;page[0].setSaving(false);if(currentDialog==dialog){dialog.dismiss();calendarView.refreshAfterSave(savedId,draft.startDate);loadCalendar();}});}catch(RuntimeException failure){handler.post(()->{if(destroyed)return;page[0].setSaving(false);boolean uncertain=!(failure instanceof IllegalArgumentException)&&!(failure instanceof SecurityException);page[0].saveOutcomeUnknown(uncertain);dialog.getButton(UiDialog.BUTTON_POSITIVE).setEnabled(!uncertain);page[0].error(uncertain?"이전 저장 결과를 확인할 수 없습니다. 일정을 다시 열어 확인하세요.":failure instanceof IllegalArgumentException?failure.getMessage():"약속을 저장하지 못했습니다. 캘린더 권한과 계정을 확인하세요.");});}});
+            final long targetCalendarId=page[0].calendarId();page[0].setSaving(true);save.setEnabled(false);
+            worker.execute(()->{try{final long savedId=store.save(existing,targetCalendarId,draft);handler.post(()->{if(destroyed)return;page[0].setSaving(false);if(currentDialog==dialog){dialog.dismiss();calendarView.refreshAfterSave(savedId,draft.startDate);loadCalendar();}});}catch(RuntimeException failure){handler.post(()->{if(destroyed)return;page[0].setSaving(false);boolean uncertain=!(failure instanceof IllegalArgumentException)&&!(failure instanceof SecurityException);page[0].saveOutcomeUnknown(uncertain);save.setEnabled(!uncertain);page[0].error(uncertain?"이전 저장 결과를 확인할 수 없습니다. 일정을 다시 열어 확인하세요.":failure instanceof IllegalArgumentException?failure.getMessage():"약속을 저장하지 못했습니다. 캘린더 권한과 계정을 확인하세요.");});}});
+        });
+    }
+    /** Menu91 edit commands act on the focused text field, enabled as SHEnableEditMenu would; undo/redo use TextUndo. */
+    private void appointmentMenu(UiDialog dialog,TextUndo undo){
+        View focus=getCurrentFocus();final EditText field=focus instanceof EditText&&focus.isEnabled()?(EditText)focus:null;
+        int start=field==null?0:Math.min(field.getSelectionStart(),field.getSelectionEnd()),end=field==null?0:Math.max(field.getSelectionStart(),field.getSelectionEnd());
+        boolean selected=field!=null&&start>=0&&end>start,editable=field!=null&&field.getKeyListener()!=null;
+        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        boolean pasteable=editable&&clip!=null&&clip.hasPrimaryClip();
+        commandMenu(true,new me.ancal.wmdroid.sdk.WmMenuItem[]{
+            me.ancal.wmdroid.sdk.WmMenuItem.command(772,ui("실행 취소")).withEnabled(undo.canUndo()),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(43025,ui("다시 실행")).withEnabled(undo.canRedo()),
+            me.ancal.wmdroid.sdk.WmMenuItem.separator(),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(768,ui("잘라내기")).withEnabled(selected&&editable),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(769,ui("복사")).withEnabled(selected),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(770,ui("붙여넣기")).withEnabled(pasteable),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(771,ui("지우기")).withEnabled(selected&&editable),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(177,ui("모두 선택")).withEnabled(field!=null&&field.length()>0),
+            me.ancal.wmdroid.sdk.WmMenuItem.separator(),
+            me.ancal.wmdroid.sdk.WmMenuItem.command(2,ui("취소"))
+        },id->{
+            if(id==2){if(currentDialog==dialog)dialog.dismiss();return;}
+            if(id==772){undo.undo();return;}if(id==43025){undo.redo();return;}
+            if(field==null||field.getWindowToken()==null)return;
+            field.requestFocus();
+            if(id==768)field.onTextContextMenuItem(android.R.id.cut);
+            else if(id==769)field.onTextContextMenuItem(android.R.id.copy);
+            else if(id==770)field.onTextContextMenuItem(android.R.id.paste);
+            else if(id==771){int a=Math.min(field.getSelectionStart(),field.getSelectionEnd()),b=Math.max(field.getSelectionStart(),field.getSelectionEnd());if(a>=0&&b>a)field.getText().delete(a,b);}
+            else if(id==177)field.selectAll();
         });
     }
     private void deleteAppointment(CalendarStore.Event event,CalendarPage calendarView){
         show(new UiDialog.Builder(this).setTitle("약속 삭제").setMessage(UiLanguage.format(this,"'%s' 약속을 삭제하시겠습니까?",event.draft.title)).setPositiveButton("삭제",(d,n)->{
-            if(DeviceApi.permission(this,Manifest.permission.WRITE_CALENDAR)!=PackageManager.PERMISSION_GRANTED){DeviceApi.request(this,new String[]{Manifest.permission.WRITE_CALENDAR},12);toast("권한 허용 뒤 약속 삭제를 다시 선택하세요.");return;}
+            if(DeviceApi.permission(this,Manifest.permission.WRITE_CALENDAR)!=PackageManager.PERMISSION_GRANTED){DeviceApi.request(this,new String[]{Manifest.permission.WRITE_CALENDAR},12);warn("권한 허용 뒤 약속 삭제를 다시 선택하세요.");return;}
             final CalendarPage.DeletionSelection selection=calendarView.captureDeletionSelection(event.id);
-            worker.execute(()->{try{new CalendarStore(this).delete(event);handler.post(()->{calendarView.refreshAfterDelete(selection);loadCalendar();});}catch(RuntimeException denied){handler.post(()->toast("약속을 삭제하지 못했습니다."));}});
+            worker.execute(()->{try{new CalendarStore(this).delete(event);handler.post(()->{calendarView.refreshAfterDelete(selection);loadCalendar();});}catch(RuntimeException denied){handler.post(()->warn("약속을 삭제하지 못했습니다."));}});
         }).setNegativeButton("취소",null).create());
     }
     private void calendarDate(CalendarPage view){view.datePicker();}
 
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] result) { super.onRequestPermissionsResult(request, permissions, result); if(request==TaskReminders.PERMISSION_REQUEST)TaskReminders.schedule(this); if(request==16&&pendingAppointmentState!=null&&currentDialog==pendingAppointmentOwner&&DeviceApi.permission(this,Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED)retryAppointment(currentDialog); if(request==14){String key=pendingContactEditKey;UiDialog origin=pendingContactEditOrigin;pendingContactEditKey=null;pendingContactEditOrigin=null;if(key!=null&&currentDialog==origin&&DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)editContact(key);} if(request==13)refreshContacts(); if(request==11)refresh(); if (request == 10) {loadCalendar();if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)openCalendar();} }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] result) { super.onRequestPermissionsResult(request, permissions, result); if(request==TaskReminders.PERMISSION_REQUEST)TaskReminders.schedule(this); if(request==16&&pendingAppointmentState!=null&&currentDialog==pendingAppointmentOwner&&DeviceApi.permission(this,Manifest.permission.READ_CALENDAR)==PackageManager.PERMISSION_GRANTED)retryAppointment(currentDialog); if(request==14){String key=pendingContactEditKey;UiDialog origin=pendingContactEditOrigin;pendingContactEditKey=null;pendingContactEditOrigin=null;if(key!=null&&currentDialog==origin&&DeviceApi.permission(this,Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)editContact(key);} if(request==13)refreshContacts(); if(request==11)refresh(); if (request == 10) {loadCalendar();if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)openCalendar();}
+        if(!destroyed&&!isFinishing()&&DeviceApi.needsPermissionSettings(this,permissions,result))
+            show(new UiDialog.Builder(this).setTitle("권한 설정").setMessage(ui("권한 요청이 차단되었습니다. Android 앱 정보에서 권한 설정을 확인하세요."))
+                .setPositiveButton("설정",(d,w)->launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))).setNegativeButton("취소",null).create());
+    }
     private void loadCalendar() {
         final int request=++calendarRequest;
         if(calendar==null)return;
@@ -1660,7 +1836,7 @@ public final class TodayActivity extends Activity {
 
     private void help() {
         if(todayForeground&&reuseApplet("help"))return;
-        show(new UiDialog.Builder(this).setTitle("도움말").setApplet("help").setMessage(ui("시작에서 프로그램과 설정을 엽니다.\n오늘의 소유자·작업·일정 항목을 눌러 사용합니다.")).setNegativeButton("닫기",null).create());
+        show(new UiDialog.Builder(this).setTitle("도움말").setApplet("help").setMessage(ui("시작에서 프로그램과 설정을 엽니다.\n오늘의 소유자, 작업, 일정 항목을 눌러 사용합니다.")).setNegativeButton("닫기",null).create());
     }
 
     private void settings(){settings(0);}
@@ -1682,13 +1858,13 @@ public final class TodayActivity extends Activity {
             show(dialog("설정",settings).setApplet("settings").setPropertySheet(null).create());
             return true;
         }catch(RuntimeException invalid){
-            toast("설정 화면을 복원하지 못했습니다.");
+            warn("설정 화면을 복원하지 못했습니다.");
             return false;
         }
     }
     private void touchSoundSettings(){
         me.ancal.wmdroid.sdk.WmTouchSoundOptions panel=new me.ancal.wmdroid.sdk.WmTouchSoundOptions(this,regular,UiLanguage.language(this),prefs.getBoolean("touch_sound_enabled",false),Math.max(1,Math.min(2,prefs.getInt("touch_sound_level",2))),(enabled,level)->prefs.edit().putBoolean("touch_sound_enabled",enabled).putInt("touch_sound_level",level).apply());
-        show(dialog("소리 및 알림",panel).setPropertySheet(null).setCommands("음량",()->showStatus(1),"Android 설정",()->launch(new Intent(Settings.ACTION_SOUND_SETTINGS))).create());
+        show(dialog("소리 및 알림",panel).setPropertySheet(null).create());
     }
     private void openSetting(String key){
         switch(key){
@@ -1703,8 +1879,12 @@ public final class TodayActivity extends Activity {
                 case "connection_module":connectionSettings();break;
                 case "language":languageSettings();break;
                 case "notifications":launch(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));break;
-                case "power":showStatus(2);break;
+                case "power":show(dialog("전원",new PowerPage(this,regular)).setPropertySheet(null).create());break;
                 case "backlight":backlight();break;
+                case "remove_programs":show(dialog("프로그램 제거",new RemoveProgramsPage(this,regular)).setPropertySheet(null).create());break;
+                case "regional":show(dialog("국가별 설정",new RegionalPage(this,regular)).setPropertySheet(null).create());break;
+                case "input":show(dialog("입력",new InputPage(this,regular)).setPropertySheet(null).create());break;
+                case "memory":show(dialog("메모리",new MemoryPage(this,regular)).setPropertySheet(null).create());break;
                 case "fonts":fontSettings();break;
                 case "display":displaySettings();break;
                 case "experience":experience();break;
@@ -1712,11 +1892,11 @@ public final class TodayActivity extends Activity {
                 case "app_icons":appIconSettings();break;
                 case "theme":themeSettings();break;
                 case "resource_pack":resourcePackSettings();break;
-                case "about":show(new UiDialog.Builder(this).setTitle("정보").setMessage(ui("WMDroid")).create());break;
+                case "about":show(dialog("정보",new AboutPage(this,regular,bold)).setApplet("about").setPropertySheet(()->{}).create());break;
                 case "updates":checkUpdates();break;
                 case "wireless":showStatus(0);break;
                 case "wifi":launch(new Intent(Settings.ACTION_WIFI_SETTINGS));break;
-                case "bluetooth":launch(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));break;
+                case "bluetooth":show(dialog("Bluetooth",new BluetoothPage(this,regular)).setPropertySheet(null).create());break;
                 case "phone":openPhone();break;
                 case "airplane":launch(new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS));break;
                 case "bluetooth_state":if(Build.VERSION.SDK_INT>=31&&DeviceApi.permission(this,Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)DeviceApi.request(this,new String[]{Manifest.permission.BLUETOOTH_CONNECT},11);else refresh();break;
@@ -1726,7 +1906,7 @@ public final class TodayActivity extends Activity {
     private TextView authoredText(String authored){TextView view=ClassicUi.text(this,regular,"");me.ancal.wmdroid.sdk.WmControls.bindText(view,UiLanguage.language(this),authored);return view;}
     private void launcherSettings(){
         LinearLayout rows=column();String[][] groups={{"모양","fonts","display","theme","resource_pack","language","experience","finger_mouse","app_icons"},{"오늘","today","connection_module"},{"Android 연결","home","notifications","bluetooth_state","platform"}};
-        java.util.Map<String,String> names=new java.util.HashMap<>();String[][] pairs={{"fonts","글꼴"},{"display","화면 표시"},{"theme","테마 색"},{"resource_pack","리소스팩"},{"language","언어"},{"experience","옛 기기 동작"},{"finger_mouse","핑거마우스"},{"app_icons","Android 앱 아이콘"},{"today","오늘"},{"connection_module","연결 모듈"},{"home","기본 홈"},{"notifications","알림 연결"},{"bluetooth_state","Bluetooth 상태 연결"},{"platform","Android 설정"}};
+        java.util.Map<String,String> names=new java.util.HashMap<>();String[][] pairs={{"fonts","글꼴"},{"display","화면"},{"theme","테마 색"},{"resource_pack","리소스팩"},{"language","언어"},{"experience","옛 기기 동작"},{"finger_mouse","핑거마우스"},{"app_icons","Android 앱 아이콘"},{"today","오늘"},{"connection_module","연결 모듈"},{"home","기본 홈"},{"notifications","알림 연결"},{"bluetooth_state","Bluetooth 상태 연결"},{"platform","Android 설정"}};
         for(String[] pair:pairs)names.put(pair[0],pair[1]);
         for(String[] group:groups){TextView header=authoredText(group[0]);header.setPadding(8,0,8,0);me.ancal.wmdroid.sdk.WmControls.faceBackground(header,LauncherTheme.selection(this,false));rows.addView(header,new LinearLayout.LayoutParams(-1,36));
             for(int i=1;i<group.length;i++){String key=group[i];TextView entry=authoredText(names.get(key));ClassicUi.entry(entry,prefs.getBoolean("rose",false));entry.setPadding(16,0,16,0);entry.setOnClickListener(v->openApplet(()->openSetting(key)));rows.addView(entry,new LinearLayout.LayoutParams(-1,44));}
@@ -1811,7 +1991,7 @@ public final class TodayActivity extends Activity {
         gesture.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("finger_mouse_long_press",on).apply());panel.addView(gesture,new LinearLayout.LayoutParams(-1,48));
         TextView enable=authoredText("핑거마우스 시작");enable.setGravity(Gravity.CENTER);me.ancal.wmdroid.sdk.WmControls.button(enable);
         enable.setOnClickListener(v->{if(pointer==null)togglePointer();});panel.addView(enable,new LinearLayout.LayoutParams(-1,44));
-        TextView help=authoredText("이동: 드래그 · 클릭: 탭 · 종료: 길게 누르기");help.setPadding(0,12,0,0);panel.addView(help,new LinearLayout.LayoutParams(-1,-2));
+        TextView help=authoredText("이동: 드래그\n클릭: 탭\n종료: 길게 누르기");help.setPadding(0,12,0,0);panel.addView(help,new LinearLayout.LayoutParams(-1,-2));
         show(dialog("핑거마우스",new ClassicScrollView(this,panel)).setPropertySheet(null).create());
     }
     private void menuSettings(){
@@ -1832,6 +2012,7 @@ public final class TodayActivity extends Activity {
     }
     private boolean openAppletTarget(String command){
         String target=prefs.getString("applet_"+command+"_target",command);
+        if(LaunchSettingsPage.ANDROID_DEFAULT.equals(target)){Intent app=LaunchSettingsPage.androidDefault(command);if(app==null)return false;launch(app);return true;}
         if(ComponentName.unflattenFromString(target)==null)return false;
         runShortcut(target);return true;
     }
@@ -1840,8 +2021,8 @@ public final class TodayActivity extends Activity {
         show(dialog(applets?"열 앱 설정":"오늘 하단바",panel).setPropertySheet(null).create());
     }
     private void chooseLaunchTarget(String key,String fallback,boolean applet){
-        String[] ids=applet?new String[]{fallback}:MenuPreferences.DEFAULT;
-        String[] labels=new String[ids.length+1];for(int i=0;i<ids.length;i++)labels[i]=applet?ui("내장 애플릿"):MenuSettingsPage.label(this,ids[i]);labels[ids.length]=ui("Android 앱 선택...");
+        String[] ids=!applet?MenuPreferences.DEFAULT:LaunchSettingsPage.androidDefault(fallback)!=null?new String[]{fallback,LaunchSettingsPage.ANDROID_DEFAULT}:new String[]{fallback};
+        String[] labels=new String[ids.length+1];for(int i=0;i<ids.length;i++)labels[i]=applet?LaunchSettingsPage.caption(this,ids[i],fallback,UiLanguage.language(this)):MenuSettingsPage.label(this,ids[i]);labels[ids.length]=ui("Android 앱 선택...");
         show(new UiDialog.Builder(this).setTitle(applet?MenuSettingsPage.label(this,fallback):key.equals("home_left_command")?"왼쪽 항목":"오른쪽 항목").setItems(labels,(d,n)->{
             if(n<ids.length){prefs.edit().putString(key,ids[n]).apply();return;}
             AppSelectionPage apps=new AppSelectionPage(this,regular,worker,java.util.Collections.emptyList(),null);
@@ -1853,7 +2034,7 @@ public final class TodayActivity extends Activity {
         show(dialog("폴더",name).setPositiveButton("추가",(d,w)->{String title=name.getText().toString().trim();if(!title.isEmpty()){java.util.List<FolderIcons.Icon> icons=FolderIcons.all(this);panel.addFolder(title,icons.isEmpty()?FolderIcons.DEFAULT:icons.get(0).id);}}).setNegativeButton("취소",null).create());
     }
     private void menuOptions(MenuSettingsPage panel,String id){
-        String[] choices=MenuPreferences.isFolder(id)?new String[]{"열기","이름 바꾸기","아이콘","이동...","삭제"}:("browser".equals(id)||"media".equals(id))?new String[]{"열 앱 설정","이동...","삭제"}:new String[]{"이동...","삭제"};
+        String[] choices=MenuPreferences.isFolder(id)?new String[]{"열기","이름 바꾸기","아이콘","이동...","삭제"}:LaunchSettingsPage.isTarget(id)?new String[]{"열 앱 설정","이동...","삭제"}:new String[]{"이동...","삭제"};
         show(new UiDialog.Builder(this).setTitle(MenuSettingsPage.label(this,id)).setItems(words(choices),(d,n)->{
             String action=choices[n];
             if("열 앱 설정".equals(action)){chooseLaunchTarget("applet_"+id+"_target",id,true);return;}
@@ -1868,7 +2049,7 @@ public final class TodayActivity extends Activity {
     }
     private void moveMenuItem(MenuSettingsPage panel,String id){
         java.util.List<String> targets=MenuPreferences.destinations(prefs,panel.parentId(),id);
-        if(targets.isEmpty()){toast("이동할 폴더가 없습니다.");return;}
+        if(targets.isEmpty()){warn("이동할 폴더가 없습니다.");return;}
         String[] labels=new String[targets.size()];for(int i=0;i<labels.length;i++)labels[i]=targets.get(i).isEmpty()?ui("시작 메뉴로"):MenuSettingsPage.label(this,targets.get(i));
         show(new UiDialog.Builder(this).setTitle("이동할 위치").setItems(labels,(d,n)->panel.moveTo(id,targets.get(n))).create());
     }
@@ -1927,9 +2108,9 @@ public final class TodayActivity extends Activity {
             modules.refresh();
         }).create());
     }
-    private void backlight(){show(dialog("조명",new BrightnessPage(this,prefs,regular)).setPropertySheet(null).create());}
+    private void backlight(){show(dialog("조명",new BacklightPage(this,prefs,regular)).setPropertySheet(null).create());}
     private void displaySettings(){
-        show(dialog("화면 표시",new DisplayPage(this,prefs,regular)).setPropertySheet(null).create());
+        show(dialog("화면",new ScreenPage(this,prefs,regular)).setPropertySheet(null).create());
     }
     private void experience(){
         ExperiencePage panel=new ExperiencePage(this,prefs,regular);
@@ -1977,14 +2158,14 @@ public final class TodayActivity extends Activity {
     }
     private void lockScreen() {
         DevicePolicyManager manager = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE); ComponentName admin = new ComponentName(this, ScreenLock.class);
-        if (manager.isAdminActive(admin)) { try { manager.lockNow(); } catch (SecurityException unavailable) { toast("화면 잠금 권한을 확인하세요."); } return; }
+        if (manager.isAdminActive(admin)) { try { manager.lockNow(); } catch (SecurityException unavailable) { warn("화면 잠금 권한을 확인하세요."); } return; }
         show(new UiDialog.Builder(this).setTitle("장치 잠금").setMessage(ui("화면을 끄고 잠그려면 Android 기기 관리자에서 ‘화면 잠금’ 권한을 허용해야 합니다."))
                 .setPositiveButton("잠금 활성화", (d, w) -> launch(new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin).putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, ui("오늘 런처의 장치 잠금 항목에서 화면을 잠급니다."))))
                 .setNegativeButton("취소", null).create());
     }
     private void launch(Intent intent) {
         if(!delayedPresentation&&RetroSurface.delayMillis(this)>0){openApplet(()->launch(intent));return;}
-        try { me.ancal.wmdroid.sdk.WmShell.launchWithoutAnimation(this,intent); } catch (android.content.ActivityNotFoundException | SecurityException unavailable) { toast("이 기능을 열 수 있는 앱이 없습니다."); }
+        try { me.ancal.wmdroid.sdk.WmShell.launchWithoutAnimation(this,intent); } catch (android.content.ActivityNotFoundException | SecurityException unavailable) { warn("이 기능을 열 수 있는 앱이 없습니다."); }
     }
     /** App-owned WM windows: no Android dialogs, dim layer, elevation, ripple or transitions. */
     private static final class UiDialog {
@@ -1997,11 +2178,19 @@ public final class TodayActivity extends Activity {
         private me.ancal.wmdroid.sdk.WmWindow window;
         private LinearLayout title;
         private me.ancal.wmdroid.sdk.WmCommandBar footer;
-        private TextView positive, negative;
+        private TextView positive, negative, messageView;
         private boolean dismissed,previousTodayForeground;
         private UiDialog(Builder spec) { this.spec = spec; }
         TextView getButton(int which) { return which == BUTTON_POSITIVE ? positive : negative; }
         void leftCaption(String caption){spec.leftCaption=caption;if(positive!=null)positive.setText(spec.owner.ui(caption));}
+        private void titleAction(){
+            if(spec.onDone==null){dismiss();return;}
+            if(dismissed||spec.owner.currentDialog!=this)return;
+            me.ancal.wmdroid.sdk.WmInputDialog input=window==null?null:me.ancal.wmdroid.sdk.WmInputDialog.find(window.client);
+            if(input!=null){input.accept();return;}
+            if(window!=null&&!window.ownerCommandsAllowed())return;
+            spec.onDone.run(this,BUTTON_POSITIVE);
+        }
         boolean dismiss() {
             if (dismissed) return true;
             TodayActivity a = spec.owner;
@@ -2033,7 +2222,7 @@ public final class TodayActivity extends Activity {
             if(previous!=null&&previous.spec.view instanceof ContactEditorPage)((ContactEditorPage)previous.spec.view).suspend();
             if (a.page != null) a.screen.removeView(a.page);
             window = new me.ancal.wmdroid.sdk.WmWindow(a);
-            title=a.titleBar(spec.title,this::dismiss,spec.closeIsOk||me.ancal.wmdroid.sdk.WmInputDialog.find(window.client)!=null);window.title(title);
+            title=a.titleBar(spec.title,this::titleAction,spec.closeIsOk||me.ancal.wmdroid.sdk.WmInputDialog.find(window.client)!=null);window.title(title);
             FrameLayout content = spec.view instanceof SettingsPage||spec.view instanceof CalendarPage?new FrameLayout(a):new RetroSurface(a,a.delayedPresentation,spec.view instanceof ProgramsPage?RetroSurface.Role.GRID:RetroSurface.Role.FORM);
             window.client.addView(content,new FrameLayout.LayoutParams(-1,-1));
             View provided = spec.view;
@@ -2044,7 +2233,7 @@ public final class TodayActivity extends Activity {
             } else {
                 LinearLayout entries = a.column();
                 if (spec.message != null) {
-                    TextView message = a.vgaText(spec.message, 24, false); if(spec.authoredMessage)me.ancal.wmdroid.sdk.WmControls.bindText(message,UiLanguage.language(a),spec.message); message.setTextColor(Color.BLACK); message.setGravity(Gravity.TOP); message.setPadding(12, 12, 12, 12);
+                    messageView = a.vgaText(spec.message, 24, false);TextView message=messageView; if(spec.authoredMessage)me.ancal.wmdroid.sdk.WmControls.bindText(message,UiLanguage.language(a),spec.message); message.setTextColor(Color.BLACK); message.setGravity(Gravity.TOP); message.setPadding(12, 12, 12, 12);
                     entries.addView(message, new LinearLayout.LayoutParams(-1, -2));
                 }
                 if (spec.items != null) for (int i=0;i<spec.items.length;i++) {
@@ -2076,7 +2265,7 @@ public final class TodayActivity extends Activity {
         }
         void restyle(){
             TodayActivity a=spec.owner;if(spec.view instanceof SettingsPage)((SettingsPage)spec.view).refreshIcons();a.trayBars.remove(title);
-            title=a.titleBar(spec.title,this::dismiss,spec.closeIsOk||me.ancal.wmdroid.sdk.WmInputDialog.find(window.client)!=null);window.title(title);
+            title=a.titleBar(spec.title,this::titleAction,spec.closeIsOk||me.ancal.wmdroid.sdk.WmInputDialog.find(window.client)!=null);window.title(title);
             if(a.pendingLanguage)me.ancal.wmdroid.sdk.WmControls.localizeTree(window.client,UiLanguage.language(a));
             me.ancal.wmdroid.sdk.WmControls.restyleTree(window.client,a.regular,a.bold,a.accent,LauncherTheme.color(a,0xffc9e7e9,a.prefs.getBoolean("rose",false)));
             footer.restyle(a.regular,a.softBar());
@@ -2097,13 +2286,14 @@ public final class TodayActivity extends Activity {
             private java.util.function.BooleanSupplier validateClose;
             private String[] items;
             private boolean[] checked;
-            private Click choice, onPositive, onNegative, onNeutral, onLongClick;
+            private Click choice, onPositive, onNegative, onNeutral, onLongClick, onDone;
             private Toggle toggle;
             Builder(TodayActivity owner){this.owner=owner;}
             Builder setTitle(String title){this.title=title;return this;}
             Builder setApplet(String command){applet=command;return this;}
             Builder setView(View view){this.view=view;return this;}
             Builder setCloseIsOk(){closeIsOk=true;return this;}
+            Builder setOnDone(Click action){if(action==null)throw new IllegalArgumentException("Done action required");onDone=action;closeIsOk=true;return this;}
             Builder setPropertySheet(Runnable save){propertySheet=true;closeIsOk=true;onClose=save;return this;}
             Builder setOnLanguageChanged(Runnable action){onLanguageChanged=action;return this;}
             Builder setCommands(String left,Runnable l,String right,Runnable r){leftCaption=left;leftAction=l;rightCaption=right;rightAction=r;return this;}
@@ -2123,11 +2313,21 @@ public final class TodayActivity extends Activity {
         }
     }
 
-    private void toast(String message) {
-        if(screen==null)return;
-        TextView notice=vgaText(ui(message),24,false);notice.setTextColor(Color.BLACK);notice.setGravity(Gravity.CENTER);notice.setPadding(8,8,8,8);
-        GradientDrawable frame=new GradientDrawable();frame.setColor(0xffffffcc);frame.setStroke(2,0xff808080);notice.setBackgroundDrawable(frame);
-        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(440,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);position.bottomMargin=104;
-        FrameLayout target=screen;target.addView(notice,position);handler.postDelayed(()->target.removeView(notice),2500);
+    private me.ancal.wmdroid.sdk.WmMessageBox messageBox;
+    private me.ancal.wmdroid.sdk.WmWaitCursor waitCursor;
+    private int busyDepth;
+    /** WM has no toasts: a problem is reported with MessageBox(MB_OK|MB_ICONWARNING), captioned by the open program. */
+    void warn(String message) {
+        // shortcut: a second message while one is open is dropped; queue them if several can coincide.
+        if(screen==null||messageBox!=null)return;
+        final FrameLayout target=screen;
+        final me.ancal.wmdroid.sdk.WmMessageBox[] box={null};
+        box[0]=new me.ancal.wmdroid.sdk.WmMessageBox(this,regular,UiLanguage.locale(this),currentDialog!=null?currentDialog.spec.title:"오늘",message,accent,()->{target.removeView(box[0]);if(messageBox==box[0])messageBox=null;});
+        messageBox=box[0];target.addView(box[0],new FrameLayout.LayoutParams(-1,-1));
+    }
+    /** Long work shows the native wait cursor, as SetCursor(IDC_WAIT) did; nesting is counted. */
+    private void busy(boolean on) {
+        if(on){if(busyDepth++==0&&screen!=null){waitCursor=new me.ancal.wmdroid.sdk.WmWaitCursor(this);screen.addView(waitCursor,new FrameLayout.LayoutParams(-1,-1));}}
+        else if(busyDepth>0&&--busyDepth==0&&waitCursor!=null){((ViewGroup)waitCursor.getParent()).removeView(waitCursor);waitCursor=null;}
     }
 }
